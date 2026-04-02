@@ -185,3 +185,13 @@ def build_otc_fund_context(symbol: str, name: Optional[str] = None) -> Dict[str,
 
     return context
 
+
+def get_fund_nav_dataframe(symbol: str, period: str = "1年") -> Optional[pd.DataFrame]:
+    """
+    Return fund NAV / return series as DataFrame with columns date, value (for analytics).
+    """
+    series = fetch_open_fund_series(symbol, period=period)
+    if series is None:
+        return None
+    return series.df.copy()
+

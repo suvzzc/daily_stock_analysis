@@ -596,6 +596,10 @@ class HistoryService:
         # Get signal level
         signal_text, signal_emoji, signal_tag = self._get_signal_level(result)
         dashboard = result.dashboard if hasattr(result, 'dashboard') and result.dashboard else {}
+        fund_report_meta = dashboard.get("fund_report_meta") or {}
+        fund_route = fund_report_meta.get("fund_analysis_route")
+        fd_early = dashboard.get("fund_decision") or {}
+        pt_early = fd_early.get("product_template") or {}
 
         report_lines = [
             f"# 📊 {name_escaped} ({result.code}) {labels['report_title']}",
@@ -605,6 +609,12 @@ class HistoryService:
             "---",
             "",
         ]
+
+        # 场外基金（指数/主动权益）：产品经理模板 — 当日行情置顶
+        if fund_route in ("index_linked", "active_equity") and pt_early:
+            from src.otc_fund_report_sections import append_daily_quote_markdown
+
+            append_daily_quote_markdown(report_lines, pt_early)
 
         # ========== 舆情与基本面概览（放在最前面）==========
         intel = dashboard.get('intelligence', {}) if dashboard else {}
@@ -665,8 +675,15 @@ class HistoryService:
                 "",
             ])
 
-        # ========== 行情快照 ==========
-        self._append_market_snapshot_to_report(report_lines, result, labels)
+        # ========== 场外基金：分析依据 / 估值 / 风险 / 强度验证 ==========
+        if dashboard.get("fund_decision") or (dashboard.get("fund_report_meta") or {}).get(
+            "analysis_basis_banner"
+        ):
+            self._append_otc_fund_decision_markdown(report_lines, dashboard)
+
+        # ========== 行情快照（仅股票：场外基金已在「当日行情」用净值表述，避免重复且股票表全 N/A）==========
+        if not fund_route:
+            self._append_market_snapshot_to_report(report_lines, result, labels)
 
         # ========== 数据透视 ==========
         data_persp = dashboard.get('data_perspective', {}) if dashboard else {}
@@ -718,8 +735,8 @@ class HistoryService:
                     f"💡 *{vol_data.get('volume_meaning', '')}*",
                     "",
                 ])
-            # 筹码结构
-            if chip_data:
+            # 筹码结构（债/货基不适用）
+            if chip_data and fund_route != "bond_money":
                 raw_chip_health = chip_data.get('chip_health', 'N/A')
                 chip_health = localize_chip_health(raw_chip_health, report_language)
                 normalized_chip_health = str(raw_chip_health or "").strip().lower()
@@ -738,8 +755,12 @@ class HistoryService:
         # ========== 作战计划 ==========
         battle = dashboard.get('battle_plan', {}) if dashboard else {}
         if battle:
+            if fund_route in ("index_linked", "active_equity"):
+                battle_title = "### 🎯 操作点位（由板块指数反推）"
+            else:
+                battle_title = f"### 🎯 {labels['battle_plan_heading']}"
             report_lines.extend([
-                f"### 🎯 {labels['battle_plan_heading']}",
+                battle_title,
                 "",
             ])
             # 狙击点位
@@ -817,6 +838,142 @@ class HistoryService:
         ])
 
         return "\n".join(report_lines)
+
+    def _append_otc_fund_decision_markdown(
+        self, lines: List[str], dashboard: Dict[str, Any]
+    ) -> None:
+        """
+        Append OTC fund decision sections into markdown.
+
+        Best-effort: if fields are missing, degrade gracefully without raising.
+        """
+        try:
+            fd = dashboard.get("fund_decision") or {}
+            meta = dashboard.get("fund_report_meta") or {}
+            fund_route = meta.get("fund_analysis_route")
+
+            banner = meta.get("analysis_basis_banner") or fd.get("basis")
+            if banner:
+                lines.extend(["### 📎 分析依据", "", f"> {banner}", ""])
+
+            pt = fd.get("product_template") or {}
+            if pt:
+                from src.otc_fund_report_sections import append_sector_pm_sections_after_basis
+
+                append_sector_pm_sections_after_basis(lines, pt)
+
+            val = fd.get("valuation_position") or {}
+            if val:
+                lines.extend(["### 📍 估值与位置", ""])
+                val_pct = val.get("valuation_percentile")
+                price_pos = val.get("price_percentile")
+
+                if isinstance(val_pct, dict) and val_pct.get("band") and val_pct.get("band") != "未知":
+                    band = val_pct.get("band")
+                    note = val_pct.get("note")
+                    percentile = val_pct.get("percentile")
+                    lines.append(
+                        f"- **指数估值历史分位**: {band}{('（约' + str(percentile) + '%）') if percentile is not None else ''}"
+                    )
+                    if note:
+                        lines.append(f"- {note}")
+                if isinstance(price_pos, dict) and price_pos.get("band") and (not isinstance(val_pct, dict) or val_pct.get("band") in (None, "未知")):
+                    band = price_pos.get("band")
+                    note = price_pos.get("note")
+                    percentile = price_pos.get("percentile")
+                    lines.append(
+                        f"- **价格历史分位**: {band}{('（约' + str(percentile) + '%）') if percentile is not None else ''}"
+                    )
+                    if note:
+                        lines.append(f"- {note}")
+
+                if isinstance(val_pct, dict) and isinstance(price_pos, dict) and val_pct.get("band") and price_pos.get("band"):
+                    band2 = price_pos.get("band")
+                    percentile2 = price_pos.get("percentile")
+                    lines.append(
+                        f"- **价格历史分位（对照）**: {band2}{('（约' + str(percentile2) + '%）') if percentile2 is not None else ''}"
+                    )
+
+                if val.get("note"):
+                    lines.append(f"- {val.get('note')}")
+                lines.append("")
+
+            risk = fd.get("risk") or {}
+            if risk:
+                lines.extend(["### ⚖️ 风险评级", ""])
+                lines.append(f"- **等级**: {risk.get('risk_level', '—')}")
+                for r in (risk.get("reasons") or [])[:6]:
+                    lines.append(f"- {r}")
+                dyt = risk.get("dynamic_sl_tp") or {}
+                if dyt.get("stop_loss_hint"):
+                    lines.append(f"- **止损参考**: {dyt.get('stop_loss_hint')}")
+                if dyt.get("take_profit_hint"):
+                    lines.append(f"- **止盈参考**: {dyt.get('take_profit_hint')}")
+                lines.append("")
+
+            ts = fd.get("trend_strength") or {}
+            if fund_route in ("index_linked", "active_equity") and (
+                ts.get("ob_os") or ts.get("macd_divergence") or ts.get("breakout")
+            ):
+                lines.extend(["### 📈 趋势强度与信号可靠性（启发式）", ""])
+                ob = ts.get("ob_os") or {}
+                if ob.get("rsi_summary"):
+                    lines.append(f"- {ob.get('rsi_summary')}")
+                div = ts.get("macd_divergence") or {}
+                if div.get("signal") and div.get("signal") != "无显著背离":
+                    lines.append(f"- **MACD**: {div.get('signal')} — {div.get('detail', '')}")
+                brk = ts.get("breakout") or {}
+                if brk.get("verdict") and brk.get("verdict") != "待观察":
+                    lines.append(f"- **突破判定**: {brk.get('verdict')} — {brk.get('detail', '')}")
+                if ts.get("reliability_note"):
+                    lines.append(f"- {ts.get('reliability_note')}")
+
+                sec = ts.get("secondary") or {}
+                sec_ob = sec.get("ob_os") or {}
+                sec_div = sec.get("macd_divergence") or {}
+                sec_brk = sec.get("breakout") or {}
+                if sec_ob.get("rsi_summary"):
+                    lines.append(f"- 次要板块对照: {sec_ob.get('rsi_summary')}")
+                if sec_div.get("signal") and sec_div.get("signal") != "无显著背离":
+                    lines.append(f"- 次要板块 MACD: {sec_div.get('signal')} — {sec_div.get('detail', '')}")
+                if sec_brk.get("verdict") and sec_brk.get("verdict") != "待观察":
+                    lines.append(f"- 次要板块突破: {sec_brk.get('verdict')} — {sec_brk.get('detail', '')}")
+
+                lines.append("")
+
+            tv = fd.get("triple_validation") or {}
+            if tv:
+                vstate = str(tv.get("validation_state") or "")
+                if vstate and vstate not in ("数据不足", "不适用"):
+                    lines.extend(["### 🔗 强度验证（净值·板块·大盘）", ""])
+                    lines.append(f"- **状态**: {vstate}")
+                    details = tv.get("details") or {}
+                    for k, v in list(details.items())[:8]:
+                        lines.append(f"- {k}: {v}")
+                    alerts = tv.get("alerts") or []
+                    for a in alerts[:6]:
+                        lines.append(f"- ⚠️ 异常提示: {a}")
+                    lines.append("")
+
+            hq = fd.get("holding_quality") or {}
+            if hq:
+                lines.extend(["### 🧩 持仓集中度", ""])
+                if hq.get("top10_weight_pct") is not None:
+                    lines.append(f"- Top10 权重合计约 **{hq.get('top10_weight_pct')}%**")
+                if hq.get("industry_hhi_pct") is not None:
+                    lines.append(f"- 行业集中度(HHI示意) **{hq.get('industry_hhi_pct') or '—'}**")
+                note = hq.get("note")
+                if note:
+                    lines.append(f"- {note}")
+                lines.append("")
+
+            if pt:
+                from src.otc_fund_report_sections import append_pm_disclaimer
+
+                append_pm_disclaimer(lines, pt)
+        except Exception as e:
+            logger.debug(f"[otc_fund_decision_markdown] failed: {e}")
+
 
     @staticmethod
     def _escape_md(text: Optional[str]) -> str:

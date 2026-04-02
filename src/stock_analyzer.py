@@ -260,6 +260,19 @@ class StockTrendAnalyzer:
         self._generate_signal(result)
 
         return result
+
+    def compute_indicator_frame(self, df: pd.DataFrame) -> pd.DataFrame:
+        """
+        Return OHLCV df augmented with MA/MACD/RSI columns for downstream heuristics
+        (e.g. OTC fund index analysis).
+        """
+        if df is None or df.empty:
+            return df
+        out = df.sort_values("date").reset_index(drop=True)
+        out = self._calculate_mas(out)
+        out = self._calculate_macd(out)
+        out = self._calculate_rsi(out)
+        return out
     
     def _calculate_mas(self, df: pd.DataFrame) -> pd.DataFrame:
         """计算均线"""

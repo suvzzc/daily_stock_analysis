@@ -11,10 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### 改进
 
+- 📋 **场外基金报告（指数/主动权益）产品模板对齐** — 以重仓板块指数技术面（MACD/量价/RSI/支撑压力）为主推导阶段与策略；报告增加「当日行情」「板块技术面判定」「技术信号→基金阶段推导」等固定章节，数据失败时 best-effort 标注原因并保留框架（`fund_decision.product_template` + `src/otc_fund_report_sections.py`）。
 - 🤖 **Bot `/help` 示例** — 去掉易被误抄的 `/analyze 301023 - 名称` 写法，改为仅展示可执行命令并提示勿在代码后追加「- 股票名」。
+- 📈 **场外基金按底层资产分类路由与决策增强展示** — 新增指数/主动/债货基三类路由，并在报告中统一展示分析依据、估值位置、风险评级、强度验证与异常提示（best-effort，数据不足不报错）。
 
 ### 修复
 
+- 📋 **飞书单股场外基金报告与产品模板对齐（中文）** — 标题 `⚪`/`💬`、章节顺序：当日行情→核心结论→分析依据→板块技术面与推导→三层验证→估值与位置（含位置风险提示）→风险→集中度→操作点位（列表）→持仓建议（空仓/持仓策略）→文末舆情；去除与板块模块重复的「趋势强度」子块。
+- 📋 **场外基金推送/历史报告重复「当日行情」** — 股票用 `market_snapshot` OHLCV 表与基金净值字段不一致导致全 N/A，且与 `product_template` 基金当日行情重复；现对带 `fund_analysis_route` 的标的跳过股票式行情快照，飞书单条推送中段重复免责声明已去掉（仅文末一句）。
 - 📨 **飞书 Stream 重连后重复回复历史消息** — `bot/platforms/feishu_stream.py` 支持按消息 `create_time` 丢弃过期事件（`FEISHU_STREAM_MAX_MESSAGE_AGE_SECONDS`，默认 1800），减轻进程重启后事件重放、或与 `message_id` 去重叠加导致的「旧指令」再次被处理。
 - 📨 **飞书 Stream 机器人同一条指令回复两次** — `bot/platforms/feishu_stream.py` 对 `im.message.receive_v1` 投递按 `message_id`（备用 `event_id`）做短时去重，避免开放平台重复投递或重复订阅导致双回复。
 - 🔒 **认证限流 X-Forwarded-For 取值修复（CWE-345）**（#841 / #842）— `get_client_ip()` 从取 `X-Forwarded-For` 最左值改为最右值，防止攻击者通过伪造首部旋转限流桶绕过暴力破解保护；仅影响 `TRUST_X_FORWARDED_FOR=true` 且单层可信反向代理的部署场景，多级代理环境需按部署文档评估配置。

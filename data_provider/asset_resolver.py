@@ -54,6 +54,35 @@ def _try_parse_forced_fund_query(raw: str) -> Optional[str]:
     return None
 
 
+def _try_parse_forced_stock_query(raw: str) -> Optional[str]:
+    """
+    Allow users to force stock resolution when numeric codes are ambiguous.
+
+    Accepted forms:
+    - stock:600519
+    - 股票:600519
+    - 股票600519
+    - stock 600519
+    """
+    s = (raw or "").strip()
+    if not s:
+        return None
+    lower = s.lower()
+    prefixes = ("stock:", "股票:", "股票", "stock ")
+    for p in prefixes:
+        if lower.startswith(p):
+            rest = s[len(p):].strip()
+            token = rest.split()[0] if rest else ""
+            token = token.strip()
+            if _looks_like_cn_6_digit(token):
+                return token
+            # Allow non-6-digit tickers too (HK/US)
+            if token:
+                return token
+            return None
+    return None
+
+
 def _is_cn_etf_code(code: str) -> bool:
     normalized = normalize_stock_code(code)
     return normalized.isdigit() and len(normalized) == 6 and normalized.startswith(ETF_PREFIXES)
@@ -152,15 +181,23 @@ def resolve_asset(query: str) -> ResolvedAsset:
     if forced_fund_code:
         return ResolvedAsset(asset_type="fund", code=forced_fund_code, confidence="high")
 
+    # 0.5) Explicit forced stock query
+    forced_stock_code = _try_parse_forced_stock_query(raw)
+    if forced_stock_code:
+        return ResolvedAsset(
+            asset_type="stock",
+            code=canonical_stock_code(normalize_stock_code(forced_stock_code)),
+            confidence="high",
+        )
+
     # 1) Ambiguous 6-digit: probe OTC fund first (do NOT short-circuit to stock).
     # Many OTC open-end funds are also 6-digit numeric codes.
     if _looks_like_cn_6_digit(raw):
         normalized = normalize_stock_code(raw)
         if _is_cn_etf_code(normalized):
             return ResolvedAsset(asset_type="stock", code=canonical_stock_code(normalized), confidence="high")
-        if _probe_otc_fund_code(normalized):
-            return ResolvedAsset(asset_type="fund", code=normalized, confidence="medium")
-        # Not a fund → treat as stock code
+        # Default behavior: treat as stock unless user explicitly forces fund:
+        # - avoid misclassifying A-share stock codes as OTC funds when codes overlap.
         return ResolvedAsset(asset_type="stock", code=canonical_stock_code(normalized), confidence="medium")
 
     # 2) Stock name->code (A shares via AkShare fallback, plus local mapping)

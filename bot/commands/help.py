@@ -101,6 +101,8 @@ class HelpCommand(BotCommand):
             "",
             f"• `{prefix}analyze 基金:000198`（场外基金，6 位代码且强制按基金解析）",
             "",
+            f"• `{prefix}analyze 股票:001400`（6 位数字默认按股票解析；如需基金请显式加 基金:）",
+            "",
             f"• {prefix}market - 查看大盘复盘",
             "",
             f"• {prefix}batch - 批量分析自选股",

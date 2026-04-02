@@ -1183,7 +1183,7 @@ class StockAnalysisPipeline:
         """
         Process a single OTC mutual fund (best-effort) without stock OHLC ingestion.
         """
-        from data_provider.otc_fund_provider import build_otc_fund_context
+        from src.core.otc_fund_analysis import run_otc_fund_analysis
 
         logger.info(f"========== 开始处理场外基金 {code} ==========")
         if skip_analysis:
@@ -1192,139 +1192,11 @@ class StockAnalysisPipeline:
 
         effective_query_id = analysis_query_id or self.query_id or uuid.uuid4().hex
 
-        fund_ctx = build_otc_fund_context(code)
-        fund_name = (fund_ctx.get("name") or "").strip() or f"基金{code}"
-
-        # Heuristic dashboard (MVP): map fund metrics to a decision dashboard-like structure.
-        r1y = fund_ctx.get("return_1y")
-        mdd = fund_ctx.get("max_drawdown")
-        vol = fund_ctx.get("volatility_daily")
-
-        def _score() -> int:
-            score = 50
-            try:
-                if isinstance(r1y, (int, float)):
-                    score += int(max(-20, min(20, r1y * 20)))
-                if isinstance(mdd, (int, float)):
-                    score += int(max(-20, min(20, -mdd * 20)))
-                if isinstance(vol, (int, float)):
-                    score -= int(max(0, min(15, vol * 200)))
-            except Exception:
-                pass
-            return max(0, min(100, score))
-
-        sentiment_score = _score()
-        if sentiment_score >= 65:
-            trend_prediction = "看多"
-            operation_advice = "观望"
-            decision_type = "hold"
-        elif sentiment_score <= 40:
-            trend_prediction = "看空"
-            operation_advice = "观望"
-            decision_type = "hold"
-        else:
-            trend_prediction = "震荡"
-            operation_advice = "观望"
-            decision_type = "hold"
-
-        latest_value = fund_ctx.get("latest_value")
-        snapshot = fund_ctx.get("snapshot") or {}
-
-        dashboard = {
-            "stock_name": fund_name,
-            "sentiment_score": sentiment_score,
-            "trend_prediction": trend_prediction,
-            "operation_advice": operation_advice,
-            "decision_type": decision_type,
-            "confidence_level": "中",
-            "analysis_summary": "场外基金分析为 MVP 版本：基于近一年净值/收益率曲线、回撤与波动的定量摘要生成，供参考。",
-            "dashboard": {
-                "core_conclusion": {
-                    "one_sentence": "当前以稳健观察为主，重点关注回撤控制与净值趋势变化。",
-                    "time_sensitivity": "不急",
-                    "position_advice": {
-                        "no_position": "先小仓试探或等待更低回撤后再介入。",
-                        "has_position": "可继续持有，关注净值回撤是否扩大。",
-                    },
-                },
-                "data_perspective": {
-                    "trend_status": {
-                        "ma_alignment": "基金净值趋势(近一年)",
-                        "is_bullish": bool(isinstance(r1y, (int, float)) and r1y > 0.05),
-                        "trend_score": sentiment_score,
-                    },
-                    "price_position": {
-                        "current_price": latest_value if latest_value is not None else "N/A",
-                        "ma5": "N/A",
-                        "ma10": "N/A",
-                        "ma20": "N/A",
-                        "bias_ma5": "N/A",
-                        "bias_status": "",
-                        "support_level": "N/A",
-                        "resistance_level": "N/A",
-                    },
-                    "volume_analysis": {
-                        "volume_ratio": "N/A",
-                        "volume_status": "基金无成交量概念",
-                        "turnover_rate": "N/A",
-                        "volume_meaning": "场外基金以净值与回撤/波动为主要观测指标。",
-                    },
-                    "chip_structure": {
-                        "profit_ratio": "N/A",
-                        "avg_cost": "N/A",
-                        "concentration": "N/A",
-                        "chip_health": "N/A",
-                    },
-                },
-                "battle_plan": {
-                    "sniper_points": {
-                        "ideal_buy": "N/A",
-                        "secondary_buy": "N/A",
-                        "stop_loss": "N/A",
-                        "take_profit": "N/A",
-                    },
-                    "position_strategy": {
-                        "suggested_position": "3成",
-                        "entry_plan": "分批定投或回撤加仓",
-                        "risk_control": "若回撤显著扩大，降低仓位",
-                    },
-                    "action_checklist": [
-                        "✅ 关注近一年收益/回撤/波动",
-                        "✅ 关注申购/赎回状态与费率",
-                        "⚠️ 基金净值数据可能延迟，注意时效",
-                    ],
-                },
-                "intelligence": {
-                    "market_sentiment": "基金舆情未接入（MVP）",
-                    "earnings_expectation": "基金业绩以净值曲线为准（MVP）",
-                    "latest_news": "未检索基金新闻（可配置搜索后增强）",
-                    "risk_alerts": [],
-                },
-            },
-        }
-
-        result = AnalysisResult(
-            code=code,
-            name=fund_name,
-            sentiment_score=sentiment_score,
-            trend_prediction=trend_prediction,
-            operation_advice=operation_advice,
-            decision_type=decision_type,
-            confidence_level="中",
-            report_language=normalize_report_language(getattr(self.config, "report_language", "zh")),
-            dashboard=dashboard.get("dashboard"),
-            analysis_summary=dashboard.get("analysis_summary", ""),
-            market_snapshot={
-                "当前价": latest_value,
-                "日增长率": snapshot.get("日增长率") or None,
-                "申购状态": snapshot.get("申购状态") or None,
-                "赎回状态": snapshot.get("赎回状态") or None,
-                "手续费": snapshot.get("手续费") or None,
-                "行情来源": "AkShare-EM",
-            },
-            success=True,
-            query_id=effective_query_id,
-        )
+        try:
+            result, ctx_snap = run_otc_fund_analysis(code, self, effective_query_id, report_type)
+        except Exception as e:
+            logger.exception(f"[{code}] 场外基金分析失败: {e}")
+            return None
 
         # Save analysis history
         try:
@@ -1333,7 +1205,7 @@ class StockAnalysisPipeline:
                 query_id=effective_query_id,
                 report_type=report_type.value,
                 news_content=None,
-                context_snapshot={"fund_context": fund_ctx, "asset_type": "fund"},
+                context_snapshot=ctx_snap,
                 save_snapshot=self.save_context_snapshot,
             )
         except Exception as e:

@@ -1,0 +1,430 @@
+[
+  {
+    "label": "港股创新药",
+    "symbol": "931250.CSI",
+    "category": "theme",
+    "keywords": ["港股创新药", "创新药港股"],
+    "priority": 60
+  },
+  {
+    "label": "创新药",
+    "symbol": "931152.CSI",
+    "category": "theme",
+    "keywords": ["创新药", "创新药指数"],
+    "priority": 55
+  },
+  {
+    "label": "畜牧养殖",
+    "symbol": "930707.CSI",
+    "category": "industry",
+    "keywords": ["畜牧", "养殖", "畜牧养殖"],
+    "priority": 45
+  },
+  {
+    "label": "黄金",
+    "symbol": "AU9999.SHG",
+    "category": "commodity",
+    "keywords": ["黄金", "AU9999", "上海金"],
+    "priority": 40
+  },
+  {
+    "label": "CPO",
+    "symbol": "BK1128",
+    "category": "theme",
+    "keywords": ["CPO", "光模块", "光通信", "共封装", "算力光"],
+    "priority": 100
+  },
+  {
+    "label": "存储芯片",
+    "symbol": "BK1137",
+    "category": "theme",
+    "keywords": ["存储", "存储芯片", "DRAM", "NAND"],
+    "priority": 70
+  },
+  {
+    "label": "电网设备",
+    "symbol": "931994.CSI",
+    "category": "industry",
+    "keywords": ["电网设备", "电网", "特高压"],
+    "priority": 55
+  },
+  {
+    "label": "贵金属",
+    "symbol": "BK0732",
+    "category": "commodity",
+    "keywords": ["贵金属", "金银", "贵金属指数"],
+    "priority": 40
+  },
+  {
+    "label": "半导体",
+    "symbol": "H30184.CSI",
+    "category": "industry",
+    "keywords": ["半导体", "芯片", "集成电路"],
+    "priority": 70
+  },
+  {
+    "label": "机器人",
+    "symbol": "BK1090",
+    "category": "theme",
+    "keywords": ["机器人", "人形机器人", "工业机器人"],
+    "priority": 65
+  },
+  {
+    "label": "农业",
+    "symbol": "000949.CSI",
+    "category": "industry",
+    "keywords": ["农业", "种植", "农产品"],
+    "priority": 40
+  },
+  {
+    "label": "煤炭",
+    "symbol": "399998.SZ",
+    "category": "industry",
+    "keywords": ["煤炭", "煤炭指数", "中证煤炭"],
+    "priority": 45
+  },
+  {
+    "label": "有色金属",
+    "symbol": "930708.CSI",
+    "category": "industry",
+    "keywords": ["有色", "有色金属", "金属"],
+    "priority": 45
+  },
+  {
+    "label": "锂矿",
+    "symbol": "90.BK1173",
+    "category": "theme",
+    "keywords": ["锂矿", "锂资源", "盐湖", "锂"],
+    "priority": 75
+  },
+  {
+    "label": "人工智能",
+    "symbol": "931071.CSI",
+    "category": "theme",
+    "keywords": ["人工智能", "AI", "大模型"],
+    "priority": 80
+  },
+  {
+    "label": "光伏",
+    "symbol": "931151.CSI",
+    "category": "industry",
+    "keywords": ["光伏", "太阳能", "组件", "硅料"],
+    "priority": 60
+  },
+  {
+    "label": "电力",
+    "symbol": "H30199.CSI",
+    "category": "industry",
+    "keywords": ["电力", "火电", "水电", "电力指数"],
+    "priority": 45
+  },
+  {
+    "label": "AI应用",
+    "symbol": "BK1170",
+    "category": "theme",
+    "keywords": ["AI应用", "AI应用指数"],
+    "priority": 70
+  },
+  {
+    "label": "商业航天",
+    "symbol": "BK0963",
+    "category": "theme",
+    "keywords": ["商业航天", "航天", "卫星"],
+    "priority": 65
+  },
+  {
+    "label": "白酒",
+    "symbol": "399997.SZ",
+    "category": "industry",
+    "keywords": ["白酒", "白酒指数", "酒"],
+    "priority": 45
+  },
+  {
+    "label": "通信技术",
+    "symbol": "931144.CSI",
+    "category": "industry",
+    "keywords": ["通信技术", "通信", "通信设备"],
+    "priority": 60
+  },
+  {
+    "label": "储能",
+    "symbol": "931746.CSI",
+    "category": "theme",
+    "keywords": ["储能", "新型储能", "储能指数"],
+    "priority": 60
+  },
+  {
+    "label": "红利低波",
+    "symbol": "H30269.CSI",
+    "category": "broad",
+    "keywords": ["红利低波", "低波", "红利"],
+    "priority": 35
+  },
+  {
+    "label": "5G通信",
+    "symbol": "931079.CSI",
+    "category": "theme",
+    "keywords": ["5G", "5G通信", "通信"],
+    "priority": 60
+  },
+  {
+    "label": "动漫游戏",
+    "symbol": "930901.CSI",
+    "category": "industry",
+    "keywords": ["游戏", "动漫", "动漫游戏"],
+    "priority": 55
+  },
+  {
+    "label": "化工",
+    "symbol": "000813.CSI",
+    "category": "industry",
+    "keywords": ["化工", "化学"],
+    "priority": 45
+  },
+  {
+    "label": "云计算",
+    "symbol": "930851.CSI",
+    "category": "theme",
+    "keywords": ["云计算", "云", "算力"],
+    "priority": 60
+  },
+  {
+    "label": "银行",
+    "symbol": "399986.SZ",
+    "category": "industry",
+    "keywords": ["银行", "银行指数"],
+    "priority": 35
+  },
+  {
+    "label": "新能源",
+    "symbol": "399808.SZ",
+    "category": "industry",
+    "keywords": ["新能源", "新能源指数"],
+    "priority": 50
+  },
+  {
+    "label": "港股医药",
+    "symbol": "930965.CSI",
+    "category": "theme",
+    "keywords": ["港股医药", "港股医疗", "医药港股"],
+    "priority": 55
+  },
+  {
+    "label": "医药",
+    "symbol": "000933.SH",
+    "category": "industry",
+    "keywords": ["医药", "医疗", "生物医药"],
+    "priority": 50
+  },
+  {
+    "label": "红利",
+    "symbol": "000922.CSI",
+    "category": "broad",
+    "keywords": ["红利", "高股息"],
+    "priority": 35
+  },
+  {
+    "label": "稀土",
+    "symbol": "930598.CSI",
+    "category": "industry",
+    "keywords": ["稀土", "稀土永磁"],
+    "priority": 55
+  },
+  {
+    "label": "军工",
+    "symbol": "399967.SZ",
+    "category": "industry",
+    "keywords": ["军工", "国防", "航天"],
+    "priority": 55
+  },
+  {
+    "label": "传媒",
+    "symbol": "399971.SZ",
+    "category": "industry",
+    "keywords": ["传媒", "互联网传媒"],
+    "priority": 45
+  },
+  {
+    "label": "港股科技",
+    "symbol": "931573.CSI",
+    "category": "theme",
+    "keywords": ["港股科技", "港股互联网", "港股科网"],
+    "priority": 55
+  },
+  {
+    "label": "脑机接口",
+    "symbol": "BK0706",
+    "category": "theme",
+    "keywords": ["脑机接口", "BCI"],
+    "priority": 60
+  },
+  {
+    "label": "固态电池",
+    "symbol": "BK1572",
+    "category": "theme",
+    "keywords": ["固态电池", "固态", "电池"],
+    "priority": 65
+  },
+  {
+    "label": "可控核聚变",
+    "symbol": "BK1163",
+    "category": "theme",
+    "keywords": ["可控核聚变", "核聚变"],
+    "priority": 60
+  },
+  {
+    "label": "中药",
+    "symbol": "930641.CSI",
+    "category": "industry",
+    "keywords": ["中药", "中成药"],
+    "priority": 50
+  },
+  {
+    "label": "交通运输",
+    "symbol": "H30171.CSI",
+    "category": "industry",
+    "keywords": ["交通运输", "运输"],
+    "priority": 40
+  },
+  {
+    "label": "电子",
+    "symbol": "930652.CSI",
+    "category": "industry",
+    "keywords": ["电子", "消费电子"],
+    "priority": 55
+  },
+  {
+    "label": "食品饮料",
+    "symbol": "930653.CSI",
+    "category": "industry",
+    "keywords": ["食品饮料", "食品", "饮料"],
+    "priority": 45
+  },
+  {
+    "label": "软件",
+    "symbol": "H30202.CSI",
+    "category": "industry",
+    "keywords": ["软件", "软件服务"],
+    "priority": 55
+  },
+  {
+    "label": "医疗",
+    "symbol": "399989.SZ",
+    "category": "industry",
+    "keywords": ["医疗", "中证医疗"],
+    "priority": 50
+  },
+  {
+    "label": "钢铁",
+    "symbol": "930606.CSI",
+    "category": "industry",
+    "keywords": ["钢铁", "钢铁指数"],
+    "priority": 40
+  },
+  {
+    "label": "锂电池",
+    "symbol": "980032.SZ",
+    "category": "theme",
+    "keywords": ["锂电", "锂电池", "电池"],
+    "priority": 60
+  },
+  {
+    "label": "金融科技",
+    "symbol": "930986.CSI",
+    "category": "theme",
+    "keywords": ["金融科技", "FinTech"],
+    "priority": 55
+  },
+  {
+    "label": "计算机",
+    "symbol": "930651.CSI",
+    "category": "industry",
+    "keywords": ["计算机", "软件", "IT"],
+    "priority": 50
+  },
+  {
+    "label": "证券",
+    "symbol": "399975.SZ",
+    "category": "industry",
+    "keywords": ["券商", "证券", "证券公司"],
+    "priority": 40
+  },
+  {
+    "label": "AI医疗",
+    "symbol": "BK1170",
+    "category": "theme",
+    "keywords": ["AI医疗", "医疗AI"],
+    "priority": 60
+  },
+  {
+    "label": "信创",
+    "symbol": "931247.CSI",
+    "category": "theme",
+    "keywords": ["信创", "国产替代"],
+    "priority": 60
+  },
+  {
+    "label": "汽车",
+    "symbol": "931008.CSI",
+    "category": "industry",
+    "keywords": ["汽车", "整车", "零部件"],
+    "priority": 45
+  },
+  {
+    "label": "环保",
+    "symbol": "000827.SH",
+    "category": "industry",
+    "keywords": ["环保", "公用事业", "中证环保"],
+    "priority": 40
+  },
+  {
+    "label": "房地产",
+    "symbol": "931775.CSI",
+    "category": "industry",
+    "keywords": ["房地产", "地产"],
+    "priority": 35
+  },
+  {
+    "label": "港股消费",
+    "symbol": "931454.CSI",
+    "category": "theme",
+    "keywords": ["港股消费", "消费港股"],
+    "priority": 45
+  },
+  {
+    "label": "国企改革",
+    "symbol": "399974.SZ",
+    "category": "theme",
+    "keywords": ["国企改革", "国企"],
+    "priority": 35
+  },
+  {
+    "label": "低空经济",
+    "symbol": "BK1166",
+    "category": "theme",
+    "keywords": ["低空经济", "低空", "无人机"],
+    "priority": 60
+  },
+  {
+    "label": "保险",
+    "symbol": "399809.SZ",
+    "category": "industry",
+    "keywords": ["保险"],
+    "priority": 35
+  },
+  {
+    "label": "机械设备",
+    "symbol": "000812.CSI",
+    "category": "industry",
+    "keywords": ["机械设备", "机械", "设备"],
+    "priority": 40
+  },
+  {
+    "label": "新能源车",
+    "symbol": "930997.CSI",
+    "category": "theme",
+    "keywords": ["新能源车", "新能源汽车"],
+    "priority": 55
+  }
+]
+
