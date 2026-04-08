@@ -259,8 +259,14 @@ def build_fund_metadata_bundle(
     )
     benchmark = parse_benchmark_index(profile.get("benchmark_text") or "")
 
-    holdings_df, hold_year = fetch_fund_stock_holdings(symbol)
-    ind_agg = aggregate_holdings_industry(holdings_df, get_belong_boards)
+    # Index-linked / ETF联接: do NOT aggregate holdings for sector matching.
+    # These products should be analyzed by their tracked index symbol directly.
+    if route == "index_linked":
+        holdings_df, hold_year = pd.DataFrame(), ""
+        ind_agg = {"industry_weights": [], "top_holdings": []}
+    else:
+        holdings_df, hold_year = fetch_fund_stock_holdings(symbol)
+        ind_agg = aggregate_holdings_industry(holdings_df, get_belong_boards)
 
     return {
         "symbol": str(symbol).strip(),

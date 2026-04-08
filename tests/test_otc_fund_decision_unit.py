@@ -69,6 +69,12 @@ class TestOtcFundDecisionPure(unittest.TestCase):
         self.assertTrue(len(hits) >= 1)
         self.assertEqual(hits[0].get("symbol"), "BK1128")
 
+    def test_registry_match_index_linked_semiconductor(self) -> None:
+        # Index-linked funds should match tracked index by name/benchmark keywords without holdings aggregation.
+        hits = match_registry_symbol_by_keywords(["华夏半导体材料设备ETF联接C", "业绩比较基准: 半导体"], top_k=2)
+        self.assertTrue(len(hits) >= 1)
+        self.assertEqual(hits[0].get("symbol"), "H30184.CSI")
+
     def test_compute_price_position_increasing_series(self) -> None:
         close = pd.Series(list(range(1, 101)))
         df = pd.DataFrame({"close": close})

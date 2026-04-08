@@ -24,6 +24,8 @@ _BOARD_DAILY_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
 _BOARD_CACHE_TTL_SECONDS = 30 * 60  # 30 minutes (avoid frequent upstream calls)
 _BOARD_DISK_CACHE_DIR = os.path.join(os.path.dirname(__file__), "data", "cache")
 _BOARD_DISK_CACHE_MAX_AGE_SECONDS = 24 * 60 * 60  # 24 hours
+_CSI_DAILY_CACHE: Dict[str, Tuple[float, pd.DataFrame]] = {}
+_CSI_CACHE_TTL_SECONDS = 30 * 60  # 30 minutes
 
 
 def _normalize_board_symbol(symbol: str) -> str:
@@ -37,6 +39,166 @@ def _normalize_board_symbol(symbol: str) -> str:
         if len(digits) >= 4:
             return "BK" + digits[-4:]
     return ""
+
+def _strip_suffix_code(symbol: str) -> str:
+    s = (symbol or "").strip()
+    if not s:
+        return ""
+    # e.g. H30184.CSI -> H30184
+    m = re.match(r"^([A-Za-z0-9]{4,12})\.(CSI|TI|SHG)$", s, re.I)
+    if m:
+        return m.group(1).upper()
+    return s.upper()
+
+
+def _eastmoney_suggest_secid(query: str) -> Optional[str]:
+    """
+    Resolve query (code or name) -> Eastmoney secid (e.g. '2.H30184').
+
+    Uses public suggest endpoint:
+    https://searchapi.eastmoney.com/api/suggest/get?input=H30184&type=14
+    """
+    q = (query or "").strip()
+    if not q:
+        return None
+    try:
+        import json
+        import urllib.parse
+        import urllib.request
+
+        params = {"input": q, "type": "14"}
+        url = "https://searchapi.eastmoney.com/api/suggest/get?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "application/json,text/plain,*/*",
+                "Connection": "close",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read().decode("utf-8", "ignore")
+        obj = json.loads(raw)
+        data = ((obj.get("QuotationCodeTable") or {}).get("Data") or []) if isinstance(obj, dict) else []
+        if not data:
+            return None
+        # Prefer exact code match first
+        q_u = q.upper()
+        exact = next((x for x in data if str(x.get("Code") or "").upper() == q_u), None)
+        row = exact or data[0]
+        code = str(row.get("Code") or "").strip()
+        mkt = str(row.get("MktNum") or "").strip()
+        if not code or not mkt:
+            return None
+        return f"{mkt}.{code}"
+    except Exception as e:
+        logger.debug("[cn_index_fetcher] eastmoney suggest failed %s: %s", query, e)
+        return None
+
+
+def fetch_cn_csi_index_daily(symbol: str, days: int = 1400) -> Optional[pd.DataFrame]:
+    """
+    Fetch CSI index daily bars via Eastmoney search + push2his kline API (best-effort).
+
+    Example:
+    - H30184.CSI -> suggest secid '2.H30184' -> kline daily
+    """
+    raw = (symbol or "").strip()
+    if not raw:
+        return None
+
+    code = _strip_suffix_code(raw)
+    if not code:
+        return None
+
+    now = datetime.now().timestamp()
+    hit = _CSI_DAILY_CACHE.get(code)
+    if hit is not None and (now - hit[0]) < _CSI_CACHE_TTL_SECONDS:
+        dfc = hit[1]
+        if dfc is not None and not dfc.empty:
+            if days and len(dfc) > days:
+                return dfc.iloc[-days:].reset_index(drop=True)
+            return dfc.copy()
+
+    secid = _eastmoney_suggest_secid(code) or _eastmoney_suggest_secid(raw)
+    if not secid:
+        return None
+
+    try:
+        import json
+        import urllib.parse
+        import urllib.request
+        import time
+
+        params = {
+            "secid": secid,
+            "fields1": "f1,f2,f3,f4,f5,f6",
+            "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+            "klt": "101",
+            "fqt": "0",
+            "beg": "0",
+            "end": "20500101",
+            "lmt": str(max(days, 3000) if days else 3000),
+        }
+        url = "https://push2his.eastmoney.com/api/qt/stock/kline/get?" + urllib.parse.urlencode(params)
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "application/json,text/plain,*/*",
+                "Connection": "close",
+            },
+        )
+        # retry small backoff
+        last_exc: Optional[Exception] = None
+        for attempt in range(1, 6):
+            try:
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    raw_txt = resp.read().decode("utf-8", "ignore")
+                obj = json.loads(raw_txt)
+                klines = (obj.get("data") or {}).get("klines") if isinstance(obj, dict) else None
+                if not klines:
+                    return None
+                rows = []
+                for k in klines:
+                    parts = str(k).split(",")
+                    if len(parts) < 7:
+                        continue
+                    rows.append(
+                        {
+                            "date": parts[0],
+                            "open": parts[1],
+                            "close": parts[2],
+                            "high": parts[3],
+                            "low": parts[4],
+                            "volume": parts[5],
+                            "amount": parts[6],
+                        }
+                    )
+                if not rows:
+                    return None
+                df2 = pd.DataFrame(rows)
+                df2["date"] = pd.to_datetime(df2["date"], errors="coerce")
+                for c in ("open", "high", "low", "close", "volume", "amount"):
+                    df2[c] = pd.to_numeric(df2[c], errors="coerce")
+                df2 = df2.dropna(subset=["date", "close"]).sort_values("date").reset_index(drop=True)
+                if df2.empty or len(df2) < 20:
+                    return None
+                df2["pct_chg"] = df2["close"].pct_change().fillna(0.0) * 100.0
+                out = df2[["date", "open", "high", "low", "close", "volume", "amount", "pct_chg"]]
+                _CSI_DAILY_CACHE[code] = (datetime.now().timestamp(), out.copy())
+                if days and len(out) > days:
+                    return out.iloc[-days:].reset_index(drop=True)
+                return out
+            except Exception as e:
+                last_exc = e
+                time.sleep(min(1.2, 0.2 * (2 ** (attempt - 1))))
+        if last_exc is not None:
+            logger.debug("[cn_index_fetcher] CSI push2his failed %s(%s): %s", code, secid, last_exc)
+        return None
+    except Exception as e:
+        logger.debug("[cn_index_fetcher] fetch CSI failed %s: %s", symbol, e)
+        return None
 
 
 def _disk_cache_path(board_symbol: str) -> str:
@@ -381,12 +543,17 @@ def fetch_cn_index_daily(symbol: str, days: int = 400) -> Optional[pd.DataFrame]
         logger.debug("[cn_index_fetcher] AkShare not available: %s", e)
         return None
 
-    sym = normalize_index_symbol(symbol)
+    raw = (symbol or "").strip()
+    # CSI index (e.g. H30184.CSI) via Eastmoney suggest + push2his
+    if re.search(r"\.(CSI|csi)\s*$", raw):
+        return fetch_cn_csi_index_daily(raw, days=days)
+
+    sym = normalize_index_symbol(raw)
     if not sym:
         return None
     if sym.startswith("BK"):
         return fetch_cn_concept_board_daily(sym, days=days)
-    # CSI/THS/TI/SHG suffixes are not supported by index_zh_a_hist.
+    # TI/SHG suffixes are not supported by index_zh_a_hist.
     # Best-effort: if user passes already-normalized sh/sz symbols we proceed; otherwise return None.
     # Downstream callers should apply their own fallback (e.g., use a different fetcher or a broad index).
     if not sym.startswith(("sh", "sz")):

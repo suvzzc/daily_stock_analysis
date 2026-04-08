@@ -446,15 +446,54 @@ def run_otc_fund_analysis(
     ta_df_with_macd_secondary: Optional[pd.DataFrame] = None
 
     if route == "index_linked":
+        # === Index fund / ETF联接: resolve tracked index first (NO holdings aggregation) ===
+        prof = meta.get("profile") or {}
+        benchmark_text = str(prof.get("benchmark_text") or "").strip()
+        type_desc = str(prof.get("type_desc") or "").strip()
+        full_name = str(prof.get("fund_full_name") or "").strip()
+
+        # 1) Prefer explicit benchmark parsing (broad indices / SH/SZ codes).
         bp = meta.get("benchmark_parsed") or {}
         underlying_symbol = bp.get("symbol")
-        if underlying_symbol:
-            underlying_label = f"跟踪基准解析为 {bp.get('name', underlying_symbol)}"
-            analysis_basis = "index"
+        tracked_index_name = bp.get("name") if isinstance(bp, dict) else None
+
+        # 2) If benchmark doesn't resolve to a concrete symbol, match static registry by fund name / benchmark keywords.
         if not underlying_symbol:
-            underlying_symbol = meta.get("default_broad_index")
-            underlying_label = "未能解析具体指数，暂以沪深300走势作参考"
+            reg_hits = match_registry_symbol_by_keywords(
+                [fund_name, full_name, benchmark_text],
+                top_k=2,
+            )
+            sector_match_meta["registry_hits"] = reg_hits
+            if reg_hits:
+                hit0 = reg_hits[0]
+                sym = hit0.get("symbol")
+                if sym:
+                    underlying_symbol = str(sym)
+                    tracked_index_name = str(hit0.get("label") or hit0.get("name") or sym)
+                    sector_match_meta["index_registry_match"] = hit0
+
+        # 3) Fallback ONLY when we truly cannot match tracked index
+        if underlying_symbol:
             analysis_basis = "index"
+            tracked_label = tracked_index_name or underlying_symbol
+            if "联接" in fund_name or "联接" in full_name or "ETF" in fund_name.upper():
+                fund_kind = "ETF联接基金"
+            elif "指数" in (type_desc or ""):
+                fund_kind = "指数型基金"
+            else:
+                fund_kind = "指数/联接基金"
+            underlying_label = f"{fund_kind}，跟踪标的指数：{tracked_label}（{underlying_symbol}）"
+        else:
+            # Allowed as last resort, but must be explicit.
+            underlying_symbol = meta.get("default_broad_index")
+            analysis_basis = "index"
+            underlying_label = "未匹配到跟踪标的指数，暂以沪深300走势作参考（仅兜底）"
+            sector_match_meta["index_fallback_reason"] = {
+                "reason": "no_tracked_index_matched",
+                "fund_name": fund_name,
+                "benchmark_text": benchmark_text[:200],
+            }
+
         # Need 5y window for percentile position; fetch longer history.
         idx_df_raw = fetch_cn_index_daily(underlying_symbol or "", days=1400)
         if idx_df_raw is not None:
@@ -724,13 +763,20 @@ def run_otc_fund_analysis(
         triple = triple_primary
 
     risk_m_nav = compute_nav_risk_metrics(nav_df) if nav_df is not None else {}
-    top_h = meta.get("industry_aggregate", {}).get("top_holdings", [])
-    hq = holding_concentration_metrics(top_h)
-    ind_hhi = industry_concentration_hhi(meta.get("industry_aggregate", {}).get("industry_weights", []))
+    if route == "index_linked":
+        # Index funds: do not compute Top10/HHI from fund holdings (misleading for index-linked products).
+        hq = {"note": "指数型/ETF联接基金无需计算Top10/HHI（成分随指数调整）。"}
+        ind_hhi = {}
+        conc_ratio = None
+    else:
+        top_h = meta.get("industry_aggregate", {}).get("top_holdings", [])
+        hq = holding_concentration_metrics(top_h)
+        ind_hhi = industry_concentration_hhi(meta.get("industry_aggregate", {}).get("industry_weights", []))
+        conc_ratio = (hq.get("top10_weight_pct") or 0) / 100.0
     rk = risk_level_from_metrics(
         risk_m_nav.get("max_drawdown") or mdd,
         risk_m_nav.get("volatility_annualized"),
-        (hq.get("top10_weight_pct") or 0) / 100.0,
+        conc_ratio,
     )
 
     ts_bundle: Dict[str, Any]
