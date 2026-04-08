@@ -118,6 +118,11 @@ export const portfolioApi = {
     return toCamelCase<PortfolioAccountItem>(response.data);
   },
 
+  async deleteAccount(accountId: number): Promise<{ deleted: number }> {
+    const response = await apiClient.delete<Record<string, unknown>>(`/api/v1/portfolio/accounts/${accountId}`);
+    return toCamelCase(response.data) as any;
+  },
+
   async getSnapshot(query: SnapshotQuery = {}): Promise<PortfolioSnapshotResponse> {
     const response = await apiClient.get<Record<string, unknown>>('/api/v1/portfolio/snapshot', {
       params: buildSnapshotParams(query),
@@ -197,6 +202,51 @@ export const portfolioApi = {
   async deleteCorporateAction(actionId: number): Promise<PortfolioDeleteResponse> {
     const response = await apiClient.delete<Record<string, unknown>>(`/api/v1/portfolio/corporate-actions/${actionId}`);
     return toCamelCase<PortfolioDeleteResponse>(response.data);
+  },
+
+  async searchFunds(q: string, limit = 20): Promise<{ items: { fundCode: string; fundName: string }[] }> {
+    const response = await apiClient.get<Record<string, unknown>>('/api/v1/funds/search', {
+      params: { q, limit },
+    });
+    return toCamelCase(response.data) as any;
+  },
+
+  async getFundSnapshot(fundCode: string): Promise<{
+    fundCode: string;
+    fundName?: string | null;
+    latestNav?: number | null;
+    navDate?: string | null;
+    intradayPct?: number | null;
+    intradayTime?: string | null;
+    feeRate?: string | null;
+    purchaseStatus?: string | null;
+    redeemStatus?: string | null;
+    degraded?: boolean;
+    error?: string | null;
+  }> {
+    const response = await apiClient.get<Record<string, unknown>>(`/api/v1/funds/${encodeURIComponent(fundCode)}/snapshot`);
+    return toCamelCase(response.data) as any;
+  },
+
+  async submitOtcFundHolding(payload: {
+    accountId: number;
+    fundCodeOrName: string;
+    currentAmount: number;
+    holdingProfitLoss: number;
+    purchaseDate?: string;
+    latestNavOverride?: number;
+    purchaseFeeRate?: number;
+  }): Promise<Record<string, unknown>> {
+    const response = await apiClient.post<Record<string, unknown>>('/api/v1/portfolio/otc-funds/holdings', {
+      account_id: payload.accountId,
+      fund_code_or_name: payload.fundCodeOrName,
+      current_amount: payload.currentAmount,
+      holding_profit_loss: payload.holdingProfitLoss,
+      purchase_date: payload.purchaseDate,
+      latest_nav_override: payload.latestNavOverride,
+      purchase_fee_rate: payload.purchaseFeeRate,
+    });
+    return toCamelCase(response.data);
   },
 
   async listTrades(query: TradeListQuery = {}): Promise<PortfolioTradeListResponse> {

@@ -601,6 +601,203 @@ class HistoryService:
         fd_early = dashboard.get("fund_decision") or {}
         pt_early = fd_early.get("product_template") or {}
 
+        # === 场外基金 Markdown：严格按“固定结构顺序”输出（一次性全量展示，无折叠）===
+        if fund_route:
+            ctx_snap = None
+            try:
+                ctx_snap = parse_json_field(getattr(record, "context_snapshot", None))
+            except Exception:
+                ctx_snap = None
+            if not isinstance(ctx_snap, dict):
+                ctx_snap = {}
+
+            fund_meta = ctx_snap.get("fund_metadata") if isinstance(ctx_snap, dict) else None
+            fund_ctx = ctx_snap.get("fund_context") if isinstance(ctx_snap, dict) else None
+            disclosures = (ctx_snap.get("fund_disclosures") or {}) if isinstance(ctx_snap, dict) else {}
+
+            # Basic profile (best-effort)
+            prof = {}
+            try:
+                prof = (fund_meta or {}).get("profile") or {}
+            except Exception:
+                prof = {}
+            type_desc = str(prof.get("type_desc") or "").strip()
+            bench_text = str(prof.get("benchmark_text") or "").strip()
+            full_name = str(prof.get("fund_full_name") or "").strip()
+
+            is_index_like = fund_route in ("index_linked",)
+
+            report_lines = [
+                f"# 📊 {name_escaped} ({result.code}) {labels['report_title']}",
+                "",
+                f"> {analysis_date_label}: **{report_date}** | {report_time_label}: {report_time}",
+                f"> 评分: **{result.sentiment_score}/100** | 观点: **{localize_trend_prediction(result.trend_prediction, report_language)}** | {signal_emoji} {signal_text}",
+                "",
+                "---",
+                "",
+            ]
+
+            # 2) 当日实时概况（置顶）
+            if pt_early:
+                from src.otc_fund_report_sections import append_daily_quote_markdown
+
+                append_daily_quote_markdown(report_lines, pt_early)
+            else:
+                report_lines.extend(["### 📈 当日行情", "", "- 净值/盘中预估数据暂缺（best-effort）", ""])
+
+            # 3) 核心结论
+            core = dashboard.get('core_conclusion', {}) if dashboard else {}
+            one_sentence = core.get('one_sentence', result.analysis_summary)
+            report_lines.extend(
+                [
+                    f"### 📌 {labels['core_conclusion_heading']}",
+                    "",
+                    f"**{signal_emoji} {signal_text}** | {localize_trend_prediction(result.trend_prediction, report_language)}",
+                    "",
+                    f"> **{labels['one_sentence_label']}**: {one_sentence}",
+                    "",
+                ]
+            )
+
+            # 4) 操作点位（数据不足则输出“—”并保留 best-effort note）
+            battle = dashboard.get("battle_plan", {}) if dashboard else {}
+            sniper = battle.get("sniper_points", {}) if isinstance(battle, dict) else {}
+            report_lines.extend(["### 🎯 操作点位", ""])
+            if isinstance(sniper, dict) and any(sniper.get(k) for k in ("ideal_buy", "secondary_buy", "stop_loss", "take_profit", "note")):
+                report_lines.extend(
+                    [
+                        f"| 点位 | 参考值 |",
+                        "|------|------|",
+                        f"| 🎯 理想买入 | {self._clean_sniper_value(sniper.get('ideal_buy', '—'))} |",
+                        f"| 🔵 次级买入 | {self._clean_sniper_value(sniper.get('secondary_buy', '—'))} |",
+                        f"| 🛑 止损参考 | {self._clean_sniper_value(sniper.get('stop_loss', '—'))} |",
+                        f"| 🎊 止盈参考 | {self._clean_sniper_value(sniper.get('take_profit', '—'))} |",
+                        "",
+                    ]
+                )
+                if sniper.get("note"):
+                    report_lines.append(f"- *{sniper.get('note')}*")
+                    report_lines.append("")
+            else:
+                report_lines.extend(["- —", "- *数据不足：无法生成操作点位（best-effort）*", ""])
+
+            # 5) 持仓建议（空仓/持仓分开说明）
+            holding_ctx = ctx_snap.get("holding_context") or {}
+            pos_advice = (core.get("position_advice") or {}) if isinstance(core, dict) else {}
+            report_lines.extend(["### 💼 持仓建议", ""])
+            no_pos_txt = pos_advice.get("no_position") or localize_operation_advice(result.operation_advice, report_language)
+            has_pos_txt = pos_advice.get("has_position") or "结合成本与盈亏，按信号分批加减仓"
+            report_lines.append(f"- **空仓**: {no_pos_txt}")
+            report_lines.append(f"- **持仓**: {has_pos_txt}")
+            try:
+                if isinstance(holding_ctx, dict) and holding_ctx.get("has_position"):
+                    pnl = holding_ctx.get("pnl")
+                    pnl_pct = holding_ctx.get("pnl_pct")
+                    mv = holding_ctx.get("market_value")
+                    w = holding_ctx.get("weight_pct")
+                    extra = []
+                    if mv is not None:
+                        extra.append(f"市值≈{mv}")
+                    if pnl is not None:
+                        extra.append(f"浮盈亏≈{pnl}")
+                    if pnl_pct is not None:
+                        extra.append(f"盈亏率≈{pnl_pct}%")
+                    if w is not None:
+                        extra.append(f"仓位≈{w}%")
+                    if extra:
+                        report_lines.append(f"- **你的持仓概况**: {'；'.join(str(x) for x in extra)}")
+            except Exception:
+                pass
+            report_lines.append("")
+
+            # 6) 基金基本信息（指数/ETF联接明确免算 Top10/HHI）
+            report_lines.extend(["### 🧾 基金基本信息", ""])
+            if full_name and full_name != result.name:
+                report_lines.append(f"- **基金全称**: {self._escape_md(full_name)[:120]}")
+            if type_desc:
+                report_lines.append(f"- **基金类型**: {self._escape_md(type_desc)[:120]}")
+            if bench_text:
+                report_lines.append(f"- **业绩比较基准/跟踪标的**: {self._escape_md(bench_text)[:220]}")
+            if is_index_like:
+                report_lines.append("- **说明**: 指数型 / ETF联接基金 → **无需计算 Top10 持仓 / HHI**，以跟踪指数技术信号为主要参考。")
+            report_lines.append("")
+
+            # 7) 板块技术面判定（保持既有 best-effort 文案）
+            if dashboard.get("fund_decision") or (dashboard.get("fund_report_meta") or {}).get("analysis_basis_banner"):
+                # 复用既有章节渲染：分析依据 + 板块技术面 + 推导逻辑 + 估值位置 + 风险等（随后我们会继续补齐固定模块）
+                self._append_otc_fund_decision_markdown(report_lines, dashboard)
+
+            # 8) 相关资讯与官方公告（强制模块）
+            report_lines.extend(["### 🧩 相关资讯与官方公告（强制模块）", ""])
+            items = []
+            try:
+                items = disclosures.get("items") or []
+            except Exception:
+                items = []
+            if not isinstance(items, list):
+                items = []
+
+            ann = [x for x in items if isinstance(x, dict) and x.get("kind") == "announcement"]
+            ind = [x for x in items if isinstance(x, dict) and x.get("kind") != "announcement"]
+
+            def _render_item(x: Dict[str, Any]) -> str:
+                title = str(x.get("title") or "").strip()[:160]
+                url = str(x.get("url") or "").strip()
+                published_at = str(x.get("published_at") or "").strip()
+                source = str(x.get("source") or "").strip()
+                sentiment = str(x.get("sentiment") or "neutral").strip()
+                # 每条必须可溯源链接
+                link = f"[{self._escape_md(title)}]({url})" if url else self._escape_md(title)
+                meta_bits = " | ".join([b for b in (published_at, source, f"情绪:{sentiment}") if b])
+                return f"- {link}{(' | ' + meta_bits) if meta_bits else ''}"
+
+            report_lines.append("**官方公告**")
+            if ann:
+                for x in ann[:10]:
+                    report_lines.append(_render_item(x))
+            else:
+                degrade_note = disclosures.get("error") if isinstance(disclosures, dict) else None
+                report_lines.append(f"- 暂无（best-effort）{f'：{degrade_note}' if degrade_note else ''}")
+            report_lines.append("")
+
+            report_lines.append("**行业资讯**")
+            if ind:
+                for x in ind[:10]:
+                    report_lines.append(_render_item(x))
+            else:
+                degrade_note = disclosures.get("error") if isinstance(disclosures, dict) else None
+                report_lines.append(f"- 暂无（best-effort）{f'：{degrade_note}' if degrade_note else ''}")
+            report_lines.append("")
+
+            # 9) 风险提示（保留原风险等级/回撤/波动/跟踪误差等）
+            risk_warning = getattr(result, "risk_warning", None) or ""
+            if risk_warning and str(risk_warning).strip():
+                report_lines.extend([f"### ⚠️ {risk_warning_label}", "", f"- {risk_warning}", ""])
+
+            # 10) 利好催化（若无则降级）
+            intel = dashboard.get("intelligence", {}) if dashboard else {}
+            catalysts = intel.get("positive_catalysts", []) if isinstance(intel, dict) else []
+            report_lines.extend(["### ✨ 利好催化", ""])
+            if isinstance(catalysts, list) and catalysts:
+                for cat in catalysts[:8]:
+                    report_lines.append(f"- {cat}")
+            else:
+                report_lines.append("- —（best-effort：未检索到明确催化项）")
+            report_lines.append("")
+
+            # 11) 底部权威来源说明（强制）
+            report_lines.extend(
+                [
+                    "---",
+                    "",
+                    "**公告权威搜索源**：cninfo（法定披露）优先；其次基金公司官网、交易所/上金所公告入口、东方财富资讯（行业资讯）。",
+                    "",
+                    f"*{labels['generated_at_label']}: {report_time}*",
+                ]
+            )
+
+            return "\n".join(report_lines)
+
         report_lines = [
             f"# 📊 {name_escaped} ({result.code}) {labels['report_title']}",
             "",

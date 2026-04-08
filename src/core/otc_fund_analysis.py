@@ -62,11 +62,16 @@ def _build_product_template(
     """
     nav = fund_ctx.get("latest_value")
     daily_pct = snapshot.get("日增长率") or snapshot.get("日涨跌幅")
+    intraday_pct = snapshot.get("盘中预估涨幅") or snapshot.get("盘中涨跌幅")
+    intraday_time = snapshot.get("估值时间") or snapshot.get("盘中时间")
     nav_part = ""
     if nav is not None:
         nav_part = f"最新净值约 **{nav}**"
     if daily_pct is not None and str(daily_pct).strip():
         nav_part = (nav_part + "，" if nav_part else "") + f"日涨跌 **{daily_pct}**"
+    if intraday_pct is not None and str(intraday_pct).strip():
+        t = f"（{intraday_time}）" if intraday_time else ""
+        nav_part = (nav_part + "，" if nav_part else "") + f"盘中预估 **{intraday_pct}**{t}"
     if not nav_part:
         nav_part = "净值/涨跌（当日）数据暂缺"
 
@@ -399,10 +404,196 @@ def run_otc_fund_analysis(
 
     snapshot = fund_ctx.get("snapshot") or {}
 
+    # === Manual-trigger only: one-shot realtime valuation & (active fund) top10 holdings ===
+    # Best-effort: do not raise; only enrich snapshot + context_snapshot for UI/report display.
+    realtime_valuation: Dict[str, Any] = {}
+    top10_holdings: Dict[str, Any] = {}
+    try:
+        from data_provider.fund_realtime import get_realtime_valuation, get_top10_holdings
+
+        realtime_valuation = get_realtime_valuation(code) or {}
+        # Add intraday valuation into snapshot for report daily_quote rendering.
+        if realtime_valuation.get("gszzl") is not None:
+            try:
+                snapshot["盘中预估涨幅"] = f"{float(realtime_valuation['gszzl']):.2f}%"
+            except Exception:
+                snapshot["盘中预估涨幅"] = str(realtime_valuation.get("gszzl"))
+        if realtime_valuation.get("gztime"):
+            snapshot["估值时间"] = str(realtime_valuation.get("gztime"))
+        if realtime_valuation.get("dwjz") is not None and fund_ctx.get("latest_value") is None:
+            # Keep fund_ctx.latest_value consistent when AkShare snapshot is unavailable.
+            try:
+                fund_ctx["latest_value"] = float(realtime_valuation["dwjz"])
+            except Exception:
+                pass
+
+        # Only fetch top10 holdings for active funds (index-linked funds should not use it).
+        if route != "index_linked":
+            top10_holdings = get_top10_holdings(code) or {}
+    except Exception as e:
+        snapshot["估值时间"] = snapshot.get("估值时间") or ""
+        snapshot["盘中预估涨幅"] = snapshot.get("盘中预估涨幅") or ""
+        realtime_valuation = {"degraded": True, "error": str(e)}
+
+    # === Mandatory: related news & official announcements (best-effort) ===
+    fund_disclosures: Dict[str, Any] = {"items": [], "degraded": True, "error": "not_fetched", "sources_used": []}
+    try:
+        from data_provider.fund_disclosure import fetch_fund_disclosures
+
+        bench_raw = ""
+        try:
+            prof = meta.get("profile") or {}
+            bench_raw = str(prof.get("benchmark_text") or "").strip()
+        except Exception:
+            bench_raw = ""
+
+        is_gold_or_commodity = any(k in fund_name for k in ("黄金", "金", "商品", "原油")) or any(
+            k in bench_raw.upper() for k in ("AU9999", "AU(T+D)", "GOLD")
+        )
+        fund_disclosures = fetch_fund_disclosures(
+            fund_code=code,
+            fund_name=fund_name,
+            manager_name=None,
+            is_gold_or_commodity=is_gold_or_commodity,
+            days=30,
+            limit_total=12,
+        )
+    except Exception as e:
+        fund_disclosures = {"items": [], "degraded": True, "error": str(e), "sources_used": []}
+
+    # === Portfolio linkage (best-effort): infer holding state for personalized advice ===
+    holding_ctx: Dict[str, Any] = {"has_position": False}
+    try:
+        from src.services.portfolio_service import PortfolioService
+
+        svc = PortfolioService()
+        snap = svc.get_portfolio_snapshot(account_id=None, as_of=None, cost_method="avg")
+        accounts = snap.get("accounts") if isinstance(snap, dict) else None
+        total_equity = float(snap.get("total_equity") or 0.0) if isinstance(snap, dict) else 0.0
+
+        held_qty = 0.0
+        held_cost_weighted = 0.0
+        held_mv = 0.0
+        positions_found: List[Dict[str, Any]] = []
+        if isinstance(accounts, list):
+            for acc in accounts:
+                pos = (acc or {}).get("positions") if isinstance(acc, dict) else None
+                if not isinstance(pos, list):
+                    continue
+                for p in pos:
+                    if not isinstance(p, dict):
+                        continue
+                    sym_p = str(p.get("symbol") or "").strip()
+                    raw_code = str(code).strip()
+                    fund_sym = f"FUND{raw_code}".upper()
+                    if sym_p != raw_code and sym_p.upper() != fund_sym:
+                        continue
+                    qty = float(p.get("quantity") or 0.0)
+                    avg_cost = float(p.get("avg_cost") or 0.0)
+                    mv = float(p.get("market_value_base") or 0.0)
+                    if qty <= 0:
+                        continue
+                    positions_found.append(p)
+                    held_qty += qty
+                    held_cost_weighted += qty * avg_cost
+                    held_mv += mv
+
+        avg_cost_all = (held_cost_weighted / held_qty) if held_qty > 0 else None
+        current_nav = None
+        try:
+            if realtime_valuation.get("dwjz") is not None:
+                current_nav = float(realtime_valuation.get("dwjz"))
+            elif fund_ctx.get("latest_value") is not None:
+                current_nav = float(fund_ctx.get("latest_value"))
+        except Exception:
+            current_nav = None
+
+        pnl_pct = None
+        if current_nav is not None and avg_cost_all and avg_cost_all > 0:
+            pnl_pct = (current_nav / float(avg_cost_all)) - 1.0
+
+        weight = (held_mv / total_equity) if total_equity > 0 and held_mv > 0 else None
+
+        holding_ctx = {
+            "has_position": bool(held_qty > 0),
+            "quantity": held_qty,
+            "avg_cost": avg_cost_all,
+            "current_nav": current_nav,
+            "pnl_pct": pnl_pct,
+            "market_value_base": held_mv,
+            "portfolio_weight": weight,
+            "positions_found": len(positions_found),
+        }
+    except Exception as e:
+        holding_ctx = {"has_position": False, "degraded": True, "error": str(e)}
+
+    # Personalized operation advice (distinguish no-position vs holding, light vs heavy)
+    try:
+        if holding_ctx.get("has_position"):
+            w = holding_ctx.get("portfolio_weight")
+            pnl = holding_ctx.get("pnl_pct")
+            heavy = bool(isinstance(w, (int, float)) and w >= 0.35)
+            if isinstance(pnl, (int, float)):
+                if pnl <= -0.10:
+                    operation_advice, decision_type = ("减仓/止损", "sell" if heavy else "hold")
+                elif pnl <= -0.03:
+                    operation_advice, decision_type = ("控仓位，等企稳", "hold")
+                elif pnl >= 0.15:
+                    operation_advice, decision_type = ("分批止盈/减仓", "sell" if heavy else "hold")
+                elif pnl >= 0.05:
+                    operation_advice, decision_type = ("持有，逢强分批兑现", "hold")
+                else:
+                    operation_advice, decision_type = ("持有观察", "hold")
+            else:
+                operation_advice, decision_type = ("持有观察", "hold")
+            if heavy and "减仓" not in str(operation_advice):
+                operation_advice = f"偏重仓：{operation_advice}"
+        else:
+            # no position: keep conservative and aligned with trend hint
+            if sentiment_score >= 65:
+                operation_advice = "分批建仓（等待回撤更优）"
+            elif sentiment_score <= 40:
+                operation_advice = "观望（等待趋势修复）"
+            else:
+                operation_advice = "观望/小仓试探"
+            decision_type = "hold"
+    except Exception:
+        pass
+
+    def _holding_advice_text(ctx: Dict[str, Any]) -> Dict[str, str]:
+        if not isinstance(ctx, dict) or not ctx.get("has_position"):
+            return {
+                "no_position": f"{operation_advice}；以板块/指数信号为主，满足条件再分批执行。",
+                "has_position": "—",
+            }
+        pnl = ctx.get("pnl_pct")
+        w = ctx.get("portfolio_weight")
+        avg_cost = ctx.get("avg_cost")
+        cur = ctx.get("current_nav")
+        pnl_s = "未知"
+        if isinstance(pnl, (int, float)):
+            pnl_s = f"{pnl*100:.2f}%"
+        w_s = "未知"
+        if isinstance(w, (int, float)):
+            w_s = f"{w*100:.1f}%"
+        cost_s = f"{avg_cost:.4f}" if isinstance(avg_cost, (int, float)) else "—"
+        cur_s = f"{cur:.4f}" if isinstance(cur, (int, float)) else "—"
+        return {
+            "no_position": "—",
+            "has_position": f"{operation_advice}（持仓成本≈{cost_s}，当前≈{cur_s}，浮盈亏≈{pnl_s}，组合占比≈{w_s}）",
+        }
+
     if route == "bond_money":
         pack = _bond_dashboard(
             fund_name, sentiment_score, trend_prediction, operation_advice, fund_ctx, nav_df
         )
+        try:
+            pack["dashboard"]["core_conclusion"]["position_advice"] = _holding_advice_text(holding_ctx)
+            pack["dashboard"]["fund_report_meta"]["holding_context"] = holding_ctx
+            # Push markdown path only has access to dashboard, so keep a copy here (still best-effort).
+            pack["dashboard"]["fund_report_meta"]["fund_disclosures"] = fund_disclosures
+        except Exception:
+            pass
         result = AnalysisResult(
             code=code,
             name=fund_name,
@@ -430,7 +621,23 @@ def run_otc_fund_analysis(
             "fund_metadata": meta,
             "asset_type": "fund",
             "fund_nav_available": nav_df is not None and not nav_df.empty,
+            "realtime_valuation": realtime_valuation,
+            "top10_holdings": top10_holdings,
+            "fund_disclosures": fund_disclosures,
+            "holding_context": holding_ctx,
         }
+        try:
+            price = None
+            chg = None
+            if realtime_valuation.get("dwjz") is not None:
+                price = float(realtime_valuation.get("dwjz"))
+            elif fund_ctx.get("latest_value") is not None:
+                price = float(fund_ctx.get("latest_value"))
+            if realtime_valuation.get("gszzl") is not None:
+                chg = float(realtime_valuation.get("gszzl"))
+            ctx_snap["enhanced_context"] = {"realtime": {"price": price, "change_pct": chg}}
+        except Exception:
+            pass
         return result, ctx_snap
 
     trend_analyzer: StockTrendAnalyzer = pipeline.trend_analyzer
@@ -689,6 +896,11 @@ def run_otc_fund_analysis(
             "stock_name": fund_name,
         },
     }
+    try:
+        inner_dash["core_conclusion"]["position_advice"] = _holding_advice_text(holding_ctx)
+        inner_dash["fund_report_meta"]["holding_context"] = holding_ctx
+    except Exception:
+        pass
 
     result = AnalysisResult(
         code=code,
@@ -838,6 +1050,10 @@ def run_otc_fund_analysis(
         "core_conclusion_line", inner_dash["core_conclusion"].get("one_sentence", "")
     )
     inner_dash["fund_decision"] = fund_decision
+    try:
+        inner_dash.setdefault("fund_report_meta", {})["fund_disclosures"] = fund_disclosures
+    except Exception:
+        pass
 
     if trend_primary is not None and trend_primary.ma5 > 0:
         sp = trend_primary.support_levels or []
@@ -871,7 +1087,23 @@ def run_otc_fund_analysis(
         "analysis_basis": analysis_basis,
         "sector_match": sector_match_meta,
         "fund_nav_available": nav_df is not None and not nav_df.empty,
+        "realtime_valuation": realtime_valuation,
+        "top10_holdings": top10_holdings,
+        "fund_disclosures": fund_disclosures,
+        "holding_context": holding_ctx,
     }
+    try:
+        price = None
+        chg = None
+        if realtime_valuation.get("dwjz") is not None:
+            price = float(realtime_valuation.get("dwjz"))
+        elif fund_ctx.get("latest_value") is not None:
+            price = float(fund_ctx.get("latest_value"))
+        if realtime_valuation.get("gszzl") is not None:
+            chg = float(realtime_valuation.get("gszzl"))
+        ctx_snap["enhanced_context"] = {"realtime": {"price": price, "change_pct": chg}}
+    except Exception:
+        pass
 
     result.dashboard = inner_dash
     result.analysis_summary = (

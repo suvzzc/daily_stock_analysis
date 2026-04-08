@@ -736,6 +736,15 @@ def _build_analysis_report(
         report_language,
     )
 
+    # Best-effort: allow context_snapshot to supply realtime fields (funds use this path).
+    ctx_rt = ((context_snapshot or {}).get("enhanced_context") or {}).get("realtime") if isinstance(context_snapshot, dict) else {}
+    current_price = meta_data.get("current_price")
+    change_pct = meta_data.get("change_pct")
+    if current_price is None and isinstance(ctx_rt, dict):
+        current_price = ctx_rt.get("price")
+    if change_pct is None and isinstance(ctx_rt, dict):
+        change_pct = ctx_rt.get("change_pct") or ctx_rt.get("change_60d")
+
     meta = ReportMeta(
         query_id=meta_data.get("query_id", query_id),
         stock_code=meta_data.get("stock_code", stock_code),
@@ -743,8 +752,8 @@ def _build_analysis_report(
         report_type=meta_data.get("report_type", "detailed"),
         report_language=report_language,
         created_at=meta_data.get("created_at", datetime.now().isoformat()),
-        current_price=meta_data.get("current_price"),
-        change_pct=meta_data.get("change_pct"),
+        current_price=current_price,
+        change_pct=change_pct,
         model_used=normalize_model_used(meta_data.get("model_used")),
     )
 

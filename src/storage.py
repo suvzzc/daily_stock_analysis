@@ -719,11 +719,16 @@ class DatabaseManager:
                 # 执行查询
                 session.commit()  # 如果需要
         """
-        if not getattr(self, '_initialized', False) or not hasattr(self, '_SessionLocal'):
-            raise RuntimeError(
-                "DatabaseManager 未正确初始化。"
-                "请确保通过 DatabaseManager.get_instance() 获取实例。"
-            )
+        if not getattr(self, "_initialized", False) or not hasattr(self, "_SessionLocal"):
+            # Best-effort lazy init: some code paths may have accessed the singleton
+            # via __new__ without completing __init__ (or an earlier init failed).
+            try:
+                self.__init__()  # type: ignore[misc]
+            except Exception as exc:
+                raise RuntimeError(
+                    "DatabaseManager 未正确初始化。"
+                    "请确保通过 DatabaseManager.get_instance() 获取实例。"
+                ) from exc
         session = self._SessionLocal()
         try:
             return session

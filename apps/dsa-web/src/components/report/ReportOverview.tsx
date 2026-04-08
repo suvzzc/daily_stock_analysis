@@ -84,6 +84,18 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
     .filter((board) => normalizeBoardName(board?.name).length > 0)
     .slice(0, 3);
   const boardSignals = buildBoardSignalMap(details);
+  const realtimeValuation = (details?.contextSnapshot as any)?.realtime_valuation as
+    | { gszzl?: unknown; gztime?: unknown; degraded?: boolean; error?: unknown }
+    | undefined;
+  const intradayLabel = (() => {
+    const pct = coerceFiniteNumber(realtimeValuation?.gszzl);
+    const timeRaw = realtimeValuation?.gztime;
+    const timeText = typeof timeRaw === 'string' ? timeRaw.trim() : '';
+    if (pct === undefined && !timeText) return '';
+    const sign = pct !== undefined && pct > 0 ? '+' : '';
+    const pctText = pct === undefined ? '--' : `${sign}${pct.toFixed(2)}%`;
+    return timeText ? `盘中预估 ${pctText}（${timeText}）` : `盘中预估 ${pctText}`;
+  })();
 
   const getPriceChangeStyle = (changePct: number | undefined): React.CSSProperties | undefined => {
     if (changePct === undefined || changePct === null) {
@@ -147,6 +159,13 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                     </div>
                   )}
                 </div>
+                {intradayLabel && (
+                  <div className="mt-2">
+                    <span className="rounded-full bg-muted/30 px-2 py-0.5 text-xs text-muted-text font-mono">
+                      {intradayLabel}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center gap-2 mt-1.5">
                   <span className="home-accent-chip px-2 py-0.5 font-mono text-xs">
                     {meta.stockCode}

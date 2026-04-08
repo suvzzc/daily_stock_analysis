@@ -34,6 +34,8 @@ const FALLBACK_BROKERS: PortfolioImportBrokerItem[] = [
 
 type AccountOption = 'all' | number;
 type EventType = 'trade' | 'cash' | 'corporate';
+type ManualEntryTab = 'on_exchange' | 'otc_fund';
+type PositionTab = 'on_exchange' | 'otc_fund';
 
 type FlatPosition = PortfolioPositionItem & {
   accountId: number;
@@ -137,6 +139,8 @@ const PortfolioPage: React.FC = () => {
   const [accounts, setAccounts] = useState<PortfolioAccountItem[]>([]);
   const [selectedAccount, setSelectedAccount] = useState<AccountOption>('all');
   const [showCreateAccount, setShowCreateAccount] = useState(false);
+  const [pendingDeleteAccountId, setPendingDeleteAccountId] = useState<number | null>(null);
+  const [accountDeleting, setAccountDeleting] = useState(false);
   const [accountCreating, setAccountCreating] = useState(false);
   const [accountCreateError, setAccountCreateError] = useState<string | null>(null);
   const [accountCreateSuccess, setAccountCreateSuccess] = useState<string | null>(null);
@@ -193,6 +197,25 @@ const PortfolioPage: React.FC = () => {
     tradeUid: '',
     note: '',
   });
+
+  const [manualEntryTab, setManualEntryTab] = useState<ManualEntryTab>('on_exchange');
+  const [positionTab, setPositionTab] = useState<PositionTab>('on_exchange');
+  const [fundQuery, setFundQuery] = useState('');
+  const [fundSuggestions, setFundSuggestions] = useState<{ fundCode: string; fundName: string }[]>([]);
+  const [fundSuggestionOpen, setFundSuggestionOpen] = useState(false);
+  const [fundSnapshotLoading, setFundSnapshotLoading] = useState(false);
+  const [fundSnapshotError, setFundSnapshotError] = useState<string | null>(null);
+  const [otcFundForm, setOtcFundForm] = useState({
+    fundCode: '',
+    fundName: '',
+    currentAmount: '',
+    holdingProfitLoss: '',
+    purchaseDate: getTodayIso(),
+    latestNav: '',
+    purchaseFeeRate: '',
+  });
+  const [otcSubmitLoading, setOtcSubmitLoading] = useState(false);
+  const [otcSubmitFeedback, setOtcSubmitFeedback] = useState<string | null>(null);
   const [cashForm, setCashForm] = useState({
     eventDate: getTodayIso(),
     direction: 'in' as PortfolioCashDirection,
@@ -302,6 +325,21 @@ const PortfolioPage: React.FC = () => {
       setIsLoading(false);
     }
   }, [queryAccountId, costMethod]);
+
+  const handleDeleteAccount = useCallback(async () => {
+    if (!pendingDeleteAccountId) return;
+    try {
+      setAccountDeleting(true);
+      await portfolioApi.deleteAccount(pendingDeleteAccountId);
+      setPendingDeleteAccountId(null);
+      await loadAccounts();
+      await loadSnapshotAndRisk();
+    } catch (err) {
+      setError(getParsedApiError(err));
+    } finally {
+      setAccountDeleting(false);
+    }
+  }, [loadAccounts, loadSnapshotAndRisk, pendingDeleteAccountId]);
 
   const loadEventsPage = useCallback(async (page: number) => {
     setEventLoading(true);
@@ -413,6 +451,127 @@ const PortfolioPage: React.FC = () => {
     rows.sort((a, b) => Number(b.marketValueBase || 0) - Number(a.marketValueBase || 0));
     return rows;
   }, [snapshot]);
+
+  const isOtcFundSymbol = (symbol: string) => String(symbol || '').toUpperCase().startsWith('FUND');
+  const positionRowsOnExchange = useMemo(
+    () => positionRows.filter((row) => !isOtcFundSymbol(row.symbol)),
+    [positionRows],
+  );
+  const positionRowsOtc = useMemo(
+    () => positionRows.filter((row) => isOtcFundSymbol(row.symbol)),
+    [positionRows],
+  );
+
+  const otcComputed = useMemo(() => {
+    const amount = Number(otcFundForm.currentAmount);
+    const pnl = Number(otcFundForm.holdingProfitLoss);
+    const nav = Number(otcFundForm.latestNav);
+    if (!Number.isFinite(amount) || !Number.isFinite(pnl)) {
+      return { holdingCost: null, returnRate: null, shares: null, costNav: null };
+    }
+    const holdingCost = amount - pnl;
+    const returnRate = holdingCost !== 0 ? (pnl / holdingCost) * 100 : 0;
+    if (Number.isFinite(nav) && nav > 0) {
+      const shares = amount / nav;
+      const costNav = shares !== 0 ? holdingCost / shares : 0;
+      return { holdingCost, returnRate, shares, costNav };
+    }
+    return { holdingCost, returnRate, shares: null, costNav: null };
+  }, [otcFundForm.currentAmount, otcFundForm.holdingProfitLoss, otcFundForm.latestNav]);
+
+  const handleFundQueryChange = useCallback((value: string) => {
+    setFundQuery(value);
+    setFundSuggestionOpen(Boolean(value.trim()));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const q = fundQuery.trim();
+    if (!q) {
+      setFundSuggestions([]);
+      return () => {};
+    }
+    const timer = setTimeout(() => {
+      portfolioApi.searchFunds(q, 20)
+        .then((res) => {
+          if (cancelled) return;
+          setFundSuggestions(res.items || []);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setFundSuggestions([]);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [fundQuery]);
+
+  const applySelectedFund = useCallback((fundCode: string, fundName: string) => {
+    setOtcFundForm((prev) => ({ ...prev, fundCode, fundName }));
+    setFundQuery(`${fundCode} ${fundName}`.trim());
+    setFundSuggestionOpen(false);
+  }, []);
+
+  const handleFetchFundSnapshot = useCallback(async () => {
+    const code = (otcFundForm.fundCode || '').trim();
+    if (!code) {
+      setFundSnapshotError('请先选择基金代码/名称');
+      return;
+    }
+    try {
+      setFundSnapshotError(null);
+      setFundSnapshotLoading(true);
+      const snap = await portfolioApi.getFundSnapshot(code);
+      setOtcFundForm((prev) => ({
+        ...prev,
+        fundName: prev.fundName || (snap.fundName ? String(snap.fundName) : ''),
+        latestNav: snap.latestNav != null ? String(snap.latestNav) : prev.latestNav,
+      }));
+    } catch (err) {
+      const parsed = getParsedApiError(err);
+      setFundSnapshotError(parsed.message || '基金快照获取失败');
+    } finally {
+      setFundSnapshotLoading(false);
+    }
+  }, [otcFundForm.fundCode, otcFundForm.fundName]);
+
+  const handleOtcFundSubmit = useCallback(async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!writableAccountId) {
+      setWriteWarning('请先在右上角选择具体账户，再进行录入或导入提交。');
+      return;
+    }
+    const codeOrName = otcFundForm.fundCode || otcFundForm.fundName || fundQuery.trim();
+    if (!codeOrName.trim()) {
+      setOtcSubmitFeedback('请填写基金代码/名称');
+      return;
+    }
+    try {
+      setWriteWarning(null);
+      setOtcSubmitFeedback(null);
+      setOtcSubmitLoading(true);
+      const payload = await portfolioApi.submitOtcFundHolding({
+        accountId: writableAccountId,
+        fundCodeOrName: codeOrName.trim(),
+        currentAmount: Number(otcFundForm.currentAmount),
+        holdingProfitLoss: Number(otcFundForm.holdingProfitLoss),
+        purchaseDate: otcFundForm.purchaseDate || undefined,
+        latestNavOverride: otcFundForm.latestNav ? Number(otcFundForm.latestNav) : undefined,
+        purchaseFeeRate: otcFundForm.purchaseFeeRate ? Number(otcFundForm.purchaseFeeRate) : undefined,
+      });
+      const warn = (payload as any)?.warning as string | undefined;
+      setOtcSubmitFeedback(warn ? `提交成功（降级）：${warn}` : '提交成功');
+      await refreshPortfolioData();
+      setOtcFundForm((prev) => ({ ...prev, currentAmount: '', holdingProfitLoss: '' }));
+    } catch (err) {
+      const parsed = getParsedApiError(err);
+      setOtcSubmitFeedback(parsed.message || '提交失败');
+    } finally {
+      setOtcSubmitLoading(false);
+    }
+  }, [fundQuery, otcFundForm, refreshPortfolioData, writableAccountId]);
 
   const sectorPieData = useMemo(() => {
     const sectors = risk?.sectorConcentration?.topSectors || [];
@@ -751,7 +910,7 @@ const PortfolioPage: React.FC = () => {
                   <option value="all">全部账户</option>
                   {accounts.map((account) => (
                     <option key={account.id} value={account.id}>
-                      {account.name} (#{account.id})
+                      {account.name}
                     </option>
                   ))}
                 </select>
@@ -778,6 +937,20 @@ const PortfolioPage: React.FC = () => {
                   }}
                 >
                   {showCreateAccount ? '收起新建' : '新建账户'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary text-sm flex-1"
+                  disabled={selectedAccount === 'all' || accountDeleting}
+                  onClick={() => {
+                    if (selectedAccount === 'all') {
+                      setWriteWarning('请先选择一个具体账户，再执行删除。');
+                      return;
+                    }
+                    setPendingDeleteAccountId(Number(selectedAccount));
+                  }}
+                >
+                  {accountDeleting ? '删除中...' : '删除账户'}
                 </button>
                 <button
                   type="button"
@@ -916,13 +1089,43 @@ const PortfolioPage: React.FC = () => {
         </Card>
       </section>
 
+      <ConfirmDialog
+        isOpen={pendingDeleteAccountId != null}
+        title="删除账户"
+        message="将停用该账户（不会物理删除数据）。确定继续？"
+        confirmText={accountDeleting ? '删除中...' : '确认删除'}
+        cancelText="取消"
+        onCancel={() => setPendingDeleteAccountId(null)}
+        onConfirm={() => void handleDeleteAccount()}
+        isDanger
+      />
+
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <Card className="xl:col-span-2" padding="md">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-foreground">持仓明细</h2>
-            <span className="text-xs text-secondary">共 {positionRows.length} 项</span>
+            <span className="text-xs text-secondary">
+              共 {(positionTab === 'otc_fund' ? positionRowsOtc.length : positionRowsOnExchange.length)} 项
+            </span>
           </div>
-          {positionRows.length === 0 ? (
+          <div className="mb-3 flex items-center gap-2">
+            <button
+              type="button"
+              className={`btn-secondary !px-3 !py-1 !text-xs ${positionTab === 'on_exchange' ? '' : 'opacity-70'}`}
+              onClick={() => setPositionTab('on_exchange')}
+            >
+              场内持仓
+            </button>
+            <button
+              type="button"
+              className={`btn-secondary !px-3 !py-1 !text-xs ${positionTab === 'otc_fund' ? '' : 'opacity-70'}`}
+              onClick={() => setPositionTab('otc_fund')}
+            >
+              场外持仓
+            </button>
+          </div>
+
+          {(positionTab === 'otc_fund' ? positionRowsOtc : positionRowsOnExchange).length === 0 ? (
             <p className="text-sm text-muted py-6 text-center">当前无持仓数据</p>
           ) : (
             <div className="overflow-x-auto">
@@ -930,19 +1133,21 @@ const PortfolioPage: React.FC = () => {
                 <thead className="text-xs text-secondary border-b border-white/10">
                   <tr>
                     <th className="text-left py-2 pr-2">账户</th>
-                    <th className="text-left py-2 pr-2">代码</th>
-                    <th className="text-right py-2 pr-2">数量</th>
-                    <th className="text-right py-2 pr-2">均价</th>
-                    <th className="text-right py-2 pr-2">现价</th>
-                    <th className="text-right py-2 pr-2">市值</th>
-                    <th className="text-right py-2">未实现盈亏</th>
+                    <th className="text-left py-2 pr-2">{positionTab === 'otc_fund' ? '基金代码' : '代码'}</th>
+                    <th className="text-right py-2 pr-2">{positionTab === 'otc_fund' ? '持有份额' : '数量'}</th>
+                    <th className="text-right py-2 pr-2">{positionTab === 'otc_fund' ? '成本净值' : '均价'}</th>
+                    <th className="text-right py-2 pr-2">{positionTab === 'otc_fund' ? '最新净值' : '现价'}</th>
+                    <th className="text-right py-2 pr-2">{positionTab === 'otc_fund' ? '当前市值' : '市值'}</th>
+                    <th className="text-right py-2">{positionTab === 'otc_fund' ? '持有收益' : '未实现盈亏'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {positionRows.map((row) => (
+                  {(positionTab === 'otc_fund' ? positionRowsOtc : positionRowsOnExchange).map((row) => (
                     <tr key={`${row.accountId}-${row.symbol}-${row.market}`} className="border-b border-white/5">
                       <td className="py-2 pr-2 text-secondary">{row.accountName}</td>
-                      <td className="py-2 pr-2 font-mono text-foreground">{row.symbol}</td>
+                      <td className="py-2 pr-2 font-mono text-foreground">
+                        {positionTab === 'otc_fund' ? row.symbol.replace(/^FUND/i, '') : row.symbol}
+                      </td>
                       <td className="py-2 pr-2 text-right">{row.quantity.toFixed(2)}</td>
                       <td className="py-2 pr-2 text-right">{row.avgCost.toFixed(4)}</td>
                       <td className="py-2 pr-2 text-right">{row.lastPrice.toFixed(4)}</td>
@@ -1020,34 +1225,141 @@ const PortfolioPage: React.FC = () => {
 
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <Card padding="md">
-          <h3 className="text-sm font-semibold text-foreground mb-3">手工录入：交易</h3>
-          <form className="space-y-2" onSubmit={handleTradeSubmit}>
-            <input className="input-terminal w-full text-sm" placeholder="股票代码（例如 600519）" value={tradeForm.symbol}
-              onChange={(e) => setTradeForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
-            <div className="grid grid-cols-2 gap-2">
-              <input className="input-terminal text-sm" type="date" value={tradeForm.tradeDate}
-                onChange={(e) => setTradeForm((prev) => ({ ...prev, tradeDate: e.target.value }))} required />
-              <select className="input-terminal text-sm" value={tradeForm.side}
-                onChange={(e) => setTradeForm((prev) => ({ ...prev, side: e.target.value as PortfolioSide }))}>
-                <option value="buy">买入</option>
-                <option value="sell">卖出</option>
-              </select>
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="text-sm font-semibold text-foreground">手工录入</h3>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className={`btn-secondary !px-3 !py-1 !text-xs ${manualEntryTab === 'on_exchange' ? '' : 'opacity-70'}`}
+                onClick={() => setManualEntryTab('on_exchange')}
+              >
+                场内交易
+              </button>
+              <button
+                type="button"
+                className={`btn-secondary !px-3 !py-1 !text-xs ${manualEntryTab === 'otc_fund' ? '' : 'opacity-70'}`}
+                onClick={() => setManualEntryTab('otc_fund')}
+              >
+                场外基金
+              </button>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="数量（必填）" value={tradeForm.quantity}
-                onChange={(e) => setTradeForm((prev) => ({ ...prev, quantity: e.target.value }))} required />
-              <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="成交价（必填）" value={tradeForm.price}
-                onChange={(e) => setTradeForm((prev) => ({ ...prev, price: e.target.value }))} required />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="手续费（可选）" value={tradeForm.fee}
-                onChange={(e) => setTradeForm((prev) => ({ ...prev, fee: e.target.value }))} />
-              <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="税费（可选）" value={tradeForm.tax}
-                onChange={(e) => setTradeForm((prev) => ({ ...prev, tax: e.target.value }))} />
-            </div>
-            <p className="text-xs text-secondary">手续费和税费可留空，系统将按 0 处理。</p>
-            <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>提交交易</button>
-          </form>
+          </div>
+
+          {manualEntryTab === 'on_exchange' ? (
+            <form className="space-y-2" onSubmit={handleTradeSubmit}>
+              <input className="input-terminal w-full text-sm" placeholder="股票代码（例如 600519）" value={tradeForm.symbol}
+                onChange={(e) => setTradeForm((prev) => ({ ...prev, symbol: e.target.value }))} required />
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input-terminal text-sm" type="date" value={tradeForm.tradeDate}
+                  onChange={(e) => setTradeForm((prev) => ({ ...prev, tradeDate: e.target.value }))} required />
+                <select className="input-terminal text-sm" value={tradeForm.side}
+                  onChange={(e) => setTradeForm((prev) => ({ ...prev, side: e.target.value as PortfolioSide }))}>
+                  <option value="buy">买入</option>
+                  <option value="sell">卖出</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="数量（必填）" value={tradeForm.quantity}
+                  onChange={(e) => setTradeForm((prev) => ({ ...prev, quantity: e.target.value }))} required />
+                <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="成交价（必填）" value={tradeForm.price}
+                  onChange={(e) => setTradeForm((prev) => ({ ...prev, price: e.target.value }))} required />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="手续费（可选）" value={tradeForm.fee}
+                  onChange={(e) => setTradeForm((prev) => ({ ...prev, fee: e.target.value }))} />
+                <input className="input-terminal text-sm" type="number" min="0" step="0.0001" placeholder="税费（可选）" value={tradeForm.tax}
+                  onChange={(e) => setTradeForm((prev) => ({ ...prev, tax: e.target.value }))} />
+              </div>
+              <p className="text-xs text-secondary">手续费和税费可留空，系统将按 0 处理。</p>
+              <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId}>提交交易</button>
+            </form>
+          ) : (
+            <form className="space-y-2" onSubmit={handleOtcFundSubmit}>
+              <div className="relative">
+                <input
+                  className="input-terminal w-full text-sm"
+                  placeholder="基金代码/名称（例如 018957 或 中航机遇领航混合C）"
+                  value={fundQuery}
+                  onChange={(e) => handleFundQueryChange(e.target.value)}
+                  onFocus={() => setFundSuggestionOpen(Boolean(fundQuery.trim()))}
+                />
+                {fundSuggestionOpen && fundSuggestions.length > 0 && (
+                  <div className="absolute z-20 mt-1 w-full rounded-lg border border-white/10 bg-black/90 p-1 max-h-56 overflow-auto">
+                    {fundSuggestions.slice(0, 20).map((it) => (
+                      <button
+                        key={`${it.fundCode}-${it.fundName}`}
+                        type="button"
+                        className="w-full text-left px-2 py-1 text-xs text-foreground hover:bg-white/5 rounded"
+                        onClick={() => applySelectedFund(it.fundCode, it.fundName)}
+                      >
+                        <span className="font-mono">{it.fundCode}</span>
+                        <span className="ml-2 text-secondary">{it.fundName}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input-terminal text-sm" placeholder="基金代码（自动）" value={otcFundForm.fundCode}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, fundCode: e.target.value.trim() }))} required />
+                <input className="input-terminal text-sm" placeholder="基金名称（自动/可改）" value={otcFundForm.fundName}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, fundName: e.target.value }))} />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input-terminal text-sm" type="number" min="0" step="0.01" placeholder="持有金额（当前市值）"
+                  value={otcFundForm.currentAmount}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, currentAmount: e.target.value }))} required />
+                <input className="input-terminal text-sm" type="number" step="0.01" placeholder="持有收益（浮盈/浮亏）"
+                  value={otcFundForm.holdingProfitLoss}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, holdingProfitLoss: e.target.value }))} required />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <input className="input-terminal text-sm" type="date" value={otcFundForm.purchaseDate}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, purchaseDate: e.target.value }))} />
+                <div className="flex gap-2">
+                  <input className="input-terminal text-sm flex-1" type="number" min="0" step="0.0001" placeholder="最新净值（自动/可改）"
+                    value={otcFundForm.latestNav}
+                    onChange={(e) => setOtcFundForm((prev) => ({ ...prev, latestNav: e.target.value }))} />
+                  <button type="button" className="btn-secondary !px-3 !py-1 !text-xs"
+                    onClick={() => void handleFetchFundSnapshot()}
+                    disabled={fundSnapshotLoading || !otcFundForm.fundCode}
+                  >
+                    {fundSnapshotLoading ? '获取中' : '拉取'}
+                  </button>
+                </div>
+              </div>
+
+              <input className="input-terminal w-full text-sm" type="number" min="0" step="0.0001" placeholder="申购费率（可选）"
+                value={otcFundForm.purchaseFeeRate}
+                onChange={(e) => setOtcFundForm((prev) => ({ ...prev, purchaseFeeRate: e.target.value }))} />
+
+              {fundSnapshotError ? (
+                <div className="text-xs text-amber-200 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1">
+                  {fundSnapshotError}
+                </div>
+              ) : null}
+
+              <div className="text-xs text-secondary rounded-lg border border-white/10 p-2 space-y-1">
+                <div>持仓成本: {otcComputed.holdingCost == null ? '--' : `${otcComputed.holdingCost.toFixed(2)} 元`}</div>
+                <div>持有收益率: {otcComputed.returnRate == null ? '--' : `${otcComputed.returnRate.toFixed(2)}%`}</div>
+                <div>持有份额: {otcComputed.shares == null ? '--' : `${otcComputed.shares.toFixed(2)} 份`}</div>
+                <div>成本净值: {otcComputed.costNav == null ? '--' : `${otcComputed.costNav.toFixed(4)}`}</div>
+              </div>
+
+              {otcSubmitFeedback ? (
+                <div className="text-xs text-secondary rounded-lg border border-white/10 px-2 py-1">
+                  {otcSubmitFeedback}
+                </div>
+              ) : null}
+
+              <button type="submit" className="btn-secondary w-full" disabled={!writableAccountId || otcSubmitLoading}>
+                {otcSubmitLoading ? '提交中...' : '提交基金持仓'}
+              </button>
+            </form>
+          )}
         </Card>
 
         <Card padding="md">
