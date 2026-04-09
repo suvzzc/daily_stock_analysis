@@ -75,3 +75,10 @@ router.include_router(
     prefix="/funds",
     tags=["Funds"]
 )
+
+# Portfolio extensions implemented in funds module (keep existing portfolio paths stable)
+router.include_router(
+    funds.portfolio_router,
+    prefix="/portfolio",
+    tags=["Portfolio"]
+)

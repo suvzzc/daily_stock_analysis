@@ -29,6 +29,7 @@ from src.storage import DatabaseManager, StockDaily
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+portfolio_router = APIRouter()
 
 
 def _bad_request(message: str) -> HTTPException:
@@ -270,8 +271,8 @@ def extract_otc_fund_holdings_from_image(
         raise _internal_error("Extract fund holdings from image failed", exc)
 
 
-@router.post(
-    "/portfolio/otc-funds/holdings",
+@portfolio_router.post(
+    "/otc-funds/holdings",
     response_model=OtcFundHoldingSubmitResponse,
     responses={400: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
     summary="Submit OTC fund holding (auto-calc cost/return/shares) into Portfolio",
