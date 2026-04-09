@@ -213,6 +213,8 @@ const PortfolioPage: React.FC = () => {
     purchaseDate: getTodayIso(),
     latestNav: '',
     purchaseFeeRate: '',
+    holdingSharesOverride: '',
+    costNavOverride: '',
   });
   const [otcSubmitLoading, setOtcSubmitLoading] = useState(false);
   const [otcSubmitFeedback, setOtcSubmitFeedback] = useState<string | null>(null);
@@ -473,6 +475,17 @@ const PortfolioPage: React.FC = () => {
     if (!Number.isFinite(amount) || !Number.isFinite(pnl)) {
       return { holdingCost: null, returnRate: null, shares: null, costNav: null };
     }
+    const sharesOv = Number(otcFundForm.holdingSharesOverride);
+    const costOv = Number(otcFundForm.costNavOverride);
+
+    // If user provides overrides (e.g. Alipay detail page), prefer them for consistency.
+    if (Number.isFinite(sharesOv) && sharesOv > 0 && Number.isFinite(costOv) && costOv > 0) {
+      const holdingCost = sharesOv * costOv;
+      const pnl2 = amount - holdingCost;
+      const returnRate = holdingCost !== 0 ? (pnl2 / holdingCost) * 100 : 0;
+      return { holdingCost, returnRate, shares: sharesOv, costNav: costOv };
+    }
+
     const holdingCost = amount - pnl;
     const returnRate = holdingCost !== 0 ? (pnl / holdingCost) * 100 : 0;
     if (Number.isFinite(nav) && nav > 0) {
@@ -564,11 +577,13 @@ const PortfolioPage: React.FC = () => {
         purchaseDate: otcFundForm.purchaseDate || undefined,
         latestNavOverride: otcFundForm.latestNav ? Number(otcFundForm.latestNav) : undefined,
         purchaseFeeRate: otcFundForm.purchaseFeeRate ? Number(otcFundForm.purchaseFeeRate) : undefined,
+        holdingSharesOverride: otcFundForm.holdingSharesOverride ? Number(otcFundForm.holdingSharesOverride) : undefined,
+        costNavOverride: otcFundForm.costNavOverride ? Number(otcFundForm.costNavOverride) : undefined,
       });
       const warn = (payload as any)?.warning as string | undefined;
       setOtcSubmitFeedback(warn ? `提交成功（降级）：${warn}` : '提交成功');
       await refreshPortfolioData();
-      setOtcFundForm((prev) => ({ ...prev, currentAmount: '', holdingProfitLoss: '' }));
+      setOtcFundForm((prev) => ({ ...prev, currentAmount: '', holdingProfitLoss: '', holdingSharesOverride: '', costNavOverride: '' }));
     } catch (err) {
       const parsed = getParsedApiError(err);
       setOtcSubmitFeedback(parsed.message || '提交失败');
@@ -1459,6 +1474,30 @@ const PortfolioPage: React.FC = () => {
               <input className="input-terminal w-full text-sm" type="number" min="0" step="0.0001" placeholder="申购费率（可选）"
                 value={otcFundForm.purchaseFeeRate}
                 onChange={(e) => setOtcFundForm((prev) => ({ ...prev, purchaseFeeRate: e.target.value }))} />
+
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  className="input-terminal text-sm"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder="持有份额（可选，用于对齐支付宝）"
+                  value={otcFundForm.holdingSharesOverride}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, holdingSharesOverride: e.target.value }))}
+                />
+                <input
+                  className="input-terminal text-sm"
+                  type="number"
+                  min="0"
+                  step="0.0001"
+                  placeholder="持仓成本价/成本净值（可选）"
+                  value={otcFundForm.costNavOverride}
+                  onChange={(e) => setOtcFundForm((prev) => ({ ...prev, costNavOverride: e.target.value }))}
+                />
+              </div>
+              <p className="text-xs text-secondary">
+                若你填写了“持有份额 + 成本价”，系统会优先按这两项计算持仓成本与盈亏（用于与支付宝口径对齐）。
+              </p>
 
               {fundSnapshotError ? (
                 <div className="text-xs text-amber-200 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1">

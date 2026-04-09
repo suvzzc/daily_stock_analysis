@@ -72,6 +72,6 @@ router.include_router(
 
 router.include_router(
     funds.router,
-    prefix="",
+    prefix="/funds",
     tags=["Funds"]
 )
