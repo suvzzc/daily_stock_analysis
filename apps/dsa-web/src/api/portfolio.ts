@@ -236,6 +236,8 @@ export const portfolioApi = {
     purchaseDate?: string;
     latestNavOverride?: number;
     purchaseFeeRate?: number;
+    holdingSharesOverride?: number;
+    costNavOverride?: number;
   }): Promise<Record<string, unknown>> {
     const response = await apiClient.post<Record<string, unknown>>('/api/v1/portfolio/otc-funds/holdings', {
       account_id: payload.accountId,
@@ -245,8 +247,35 @@ export const portfolioApi = {
       purchase_date: payload.purchaseDate,
       latest_nav_override: payload.latestNavOverride,
       purchase_fee_rate: payload.purchaseFeeRate,
+      holding_shares_override: payload.holdingSharesOverride,
+      cost_nav_override: payload.costNavOverride,
     });
     return toCamelCase(response.data);
+  },
+
+  async extractOtcFundHoldingsFromImage(file: File): Promise<{
+    items: Array<{
+      fundCode: string;
+      fundName?: string | null;
+      currentAmount?: number | null;
+      holdingProfitLoss?: number | null;
+      holdingReturnRate?: number | null;
+      holdingShares?: number | null;
+      latestNav?: number | null;
+      costNav?: number | null;
+      confidence: 'high' | 'medium' | 'low' | string;
+    }>;
+    degraded?: boolean;
+    error?: string | null;
+  }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const headers: { [key: string]: string | undefined } = { 'Content-Type': undefined };
+    const response = await apiClient.post<Record<string, unknown>>('/api/v1/funds/extract-holdings-from-image', formData, {
+      headers,
+      timeout: 60000,
+    });
+    return toCamelCase(response.data) as any;
   },
 
   async listTrades(query: TradeListQuery = {}): Promise<PortfolioTradeListResponse> {

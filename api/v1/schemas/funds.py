@@ -45,6 +45,35 @@ class OtcFundHoldingSubmitRequest(BaseModel):
     purchase_date: Optional[date] = Field(None, description="Optional purchase date")
     latest_nav_override: Optional[float] = Field(None, gt=0, description="Override NAV if user edits")
     purchase_fee_rate: Optional[float] = Field(None, ge=0, description="Optional subscription fee rate (0-1 or percent)")
+    holding_shares_override: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Optional override of holding shares (if parsed from broker app screenshot).",
+    )
+    cost_nav_override: Optional[float] = Field(
+        None,
+        gt=0,
+        description="Optional override of cost NAV / cost price per share (if parsed from broker app screenshot).",
+    )
+
+
+class OtcFundHoldingExtractItem(BaseModel):
+    fund_code: str = Field(..., min_length=6, max_length=6)
+    fund_name: Optional[str] = None
+    current_amount: Optional[float] = None
+    holding_profit_loss: Optional[float] = None
+    holding_return_rate: Optional[float] = None
+    holding_shares: Optional[float] = None
+    latest_nav: Optional[float] = None
+    cost_nav: Optional[float] = None
+    confidence: str = Field("medium", description="high|medium|low")
+
+
+class ExtractOtcFundHoldingsFromImageResponse(BaseModel):
+    items: List[OtcFundHoldingExtractItem] = Field(default_factory=list)
+    degraded: bool = False
+    error: Optional[str] = None
+    raw_text: Optional[str] = None
 
 
 class OtcFundHoldingSubmitResponse(BaseModel):

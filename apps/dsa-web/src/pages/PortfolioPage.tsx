@@ -216,6 +216,10 @@ const PortfolioPage: React.FC = () => {
   });
   const [otcSubmitLoading, setOtcSubmitLoading] = useState(false);
   const [otcSubmitFeedback, setOtcSubmitFeedback] = useState<string | null>(null);
+  const [otcImageFile, setOtcImageFile] = useState<File | null>(null);
+  const [otcImageExtractLoading, setOtcImageExtractLoading] = useState(false);
+  const [otcImageExtractError, setOtcImageExtractError] = useState<string | null>(null);
+  const [otcImageExtractItems, setOtcImageExtractItems] = useState<any[]>([]);
   const [cashForm, setCashForm] = useState({
     eventDate: getTodayIso(),
     direction: 'in' as PortfolioCashDirection,
@@ -572,6 +576,70 @@ const PortfolioPage: React.FC = () => {
       setOtcSubmitLoading(false);
     }
   }, [fundQuery, otcFundForm, refreshPortfolioData, writableAccountId]);
+
+  const handleExtractOtcFromImage = useCallback(async () => {
+    if (!otcImageFile) return;
+    setOtcImageExtractLoading(true);
+    setOtcImageExtractError(null);
+    try {
+      const res = await portfolioApi.extractOtcFundHoldingsFromImage(otcImageFile);
+      const items = Array.isArray((res as any)?.items) ? (res as any).items : [];
+      setOtcImageExtractItems(items);
+      if (items.length === 0) {
+        setOtcImageExtractError((res as any)?.error ? String((res as any).error) : '未识别到基金条目（可换一张更清晰的截图）');
+      }
+    } catch (err) {
+      const parsed = getParsedApiError(err);
+      setOtcImageExtractError(parsed.message || '识别失败');
+    } finally {
+      setOtcImageExtractLoading(false);
+    }
+  }, [otcImageFile]);
+
+  const handleImportExtractedOtc = useCallback(async () => {
+    if (!writableAccountId) {
+      setWriteWarning('请先在右上角选择具体账户，再进行录入或导入提交。');
+      return;
+    }
+    const items = Array.isArray(otcImageExtractItems) ? otcImageExtractItems : [];
+    if (items.length === 0) return;
+    setOtcSubmitLoading(true);
+    setOtcSubmitFeedback(null);
+    try {
+      let ok = 0;
+      let fail = 0;
+      for (const it of items) {
+        const fundCode = String(it?.fundCode || '').trim();
+        const fundName = typeof it?.fundName === 'string' ? it.fundName.trim() : '';
+        const fundKey = fundName ? `${fundCode} ${fundName}` : fundCode;
+        const currentAmount = Number(it?.currentAmount);
+        const holdingProfitLoss = Number(it?.holdingProfitLoss);
+        if (!fundCode || !Number.isFinite(currentAmount) || currentAmount <= 0 || !Number.isFinite(holdingProfitLoss)) {
+          fail += 1;
+          continue;
+        }
+        const holdingSharesOverride = Number(it?.holdingShares);
+        const costNavOverride = Number(it?.costNav);
+        try {
+          await portfolioApi.submitOtcFundHolding({
+            accountId: writableAccountId,
+            fundCodeOrName: fundKey,
+            currentAmount,
+            holdingProfitLoss,
+            holdingSharesOverride: Number.isFinite(holdingSharesOverride) && holdingSharesOverride > 0 ? holdingSharesOverride : undefined,
+            costNavOverride: Number.isFinite(costNavOverride) && costNavOverride > 0 ? costNavOverride : undefined,
+          });
+          ok += 1;
+        } catch {
+          fail += 1;
+        }
+      }
+      setOtcSubmitFeedback(`图片识别导入完成：成功 ${ok} 条，失败 ${fail} 条`);
+      await refreshPortfolioData();
+    } finally {
+      setOtcSubmitLoading(false);
+    }
+  }, [otcImageExtractItems, refreshPortfolioData, writableAccountId]);
 
   const sectorPieData = useMemo(() => {
     const sectors = risk?.sectorConcentration?.topSectors || [];
@@ -1275,6 +1343,62 @@ const PortfolioPage: React.FC = () => {
             </form>
           ) : (
             <form className="space-y-2" onSubmit={handleOtcFundSubmit}>
+              <div className="rounded-lg border border-white/10 p-2 space-y-2">
+                <div className="text-xs text-secondary">
+                  支持从持仓截图自动识别场外基金（例如支付宝“持有”列表或“资产详情”页）。识别后可一键导入到当前账户（仍为手动触发，无轮询）。
+                </div>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <label className="btn-secondary !px-3 !py-1 !text-xs cursor-pointer">
+                    选择截图
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => setOtcImageFile(e.target.files && e.target.files[0] ? e.target.files[0] : null)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-secondary !px-3 !py-1 !text-xs"
+                    disabled={!otcImageFile || otcImageExtractLoading}
+                    onClick={() => void handleExtractOtcFromImage()}
+                  >
+                    {otcImageExtractLoading ? '识别中...' : '识别'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary !px-3 !py-1 !text-xs"
+                    disabled={!writableAccountId || otcSubmitLoading || !Array.isArray(otcImageExtractItems) || otcImageExtractItems.length === 0}
+                    onClick={() => void handleImportExtractedOtc()}
+                  >
+                    一键导入
+                  </button>
+                  <div className="text-xs text-secondary truncate max-w-[240px]">
+                    {otcImageFile ? otcImageFile.name : '未选择文件'}
+                  </div>
+                </div>
+                {otcImageExtractError ? (
+                  <div className="text-xs text-amber-200 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1">
+                    {otcImageExtractError}
+                  </div>
+                ) : null}
+                {Array.isArray(otcImageExtractItems) && otcImageExtractItems.length > 0 ? (
+                  <div className="text-xs text-secondary rounded-lg border border-white/10 p-2 space-y-1">
+                    <div>识别到 {otcImageExtractItems.length} 条（预览前 6 条）：</div>
+                    {otcImageExtractItems.slice(0, 6).map((it, idx) => (
+                      <div key={idx} className="font-mono">
+                        {String(it?.fundCode || '--')} {String(it?.fundName || '')}
+                        {' | '}市值 {it?.currentAmount ?? '--'}
+                        {' | '}收益 {it?.holdingProfitLoss ?? '--'}
+                        {' | '}份额 {it?.holdingShares ?? '--'}
+                        {' | '}成本 {it?.costNav ?? '--'}
+                      </div>
+                    ))}
+                    {otcImageExtractItems.length > 6 ? <div>…</div> : null}
+                  </div>
+                ) : null}
+              </div>
+
               <div className="relative">
                 <input
                   className="input-terminal w-full text-sm"

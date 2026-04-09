@@ -9,10 +9,11 @@ from datetime import date as dt_date
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
 from api.v1.schemas.common import ErrorResponse
 from api.v1.schemas.funds import (
+    ExtractOtcFundHoldingsFromImageResponse,
     FundSearchItem,
     FundSearchResponse,
     FundSnapshotResponse,
@@ -215,6 +216,61 @@ def get_fund_snapshot(fund_code: str) -> FundSnapshotResponse:
 
 
 @router.post(
+    "/extract-holdings-from-image",
+    response_model=ExtractOtcFundHoldingsFromImageResponse,
+    responses={400: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+    summary="Extract OTC fund holdings from image (Vision LLM)",
+)
+def extract_otc_fund_holdings_from_image(
+    file: UploadFile = File(..., description="图片文件（表单字段名 file）"),
+    include_raw: bool = Query(False, description="是否在结果中包含原始 LLM 响应"),
+) -> ExtractOtcFundHoldingsFromImageResponse:
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    try:
+        from src.services.image_fund_holding_extractor import ALLOWED_MIME as _ALLOWED, MAX_SIZE_BYTES as _MAX
+        from src.services.image_fund_holding_extractor import extract_otc_fund_holdings_from_image as _extract
+    except Exception as exc:
+        raise _internal_error("Vision extractor import failed", exc)
+
+    if content_type not in _ALLOWED:
+        raise _bad_request(f"不支持的类型: {content_type}。允许: {', '.join(sorted(_ALLOWED))}")
+    try:
+        data = file.file.read(_MAX)
+        if file.file.read(1):
+            raise _bad_request(f"图片超过 {_MAX // (1024 * 1024)}MB 限制")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _bad_request(f"读取上传文件失败: {exc}")
+
+    try:
+        items, raw = _extract(data, content_type)
+        return ExtractOtcFundHoldingsFromImageResponse(
+            items=[
+                {
+                    "fund_code": it.fund_code,
+                    "fund_name": it.fund_name,
+                    "current_amount": it.current_amount,
+                    "holding_profit_loss": it.holding_profit_loss,
+                    "holding_return_rate": it.holding_return_rate,
+                    "holding_shares": it.holding_shares,
+                    "latest_nav": it.latest_nav,
+                    "cost_nav": it.cost_nav,
+                    "confidence": it.confidence,
+                }
+                for it in items
+            ],
+            degraded=False,
+            error=None,
+            raw_text=raw if include_raw else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"error": "extract_failed", "message": str(exc)})
+    except Exception as exc:
+        raise _internal_error("Extract fund holdings from image failed", exc)
+
+
+@router.post(
     "/portfolio/otc-funds/holdings",
     response_model=OtcFundHoldingSubmitResponse,
     responses={400: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
@@ -257,7 +313,25 @@ def submit_otc_fund_holding(request: OtcFundHoldingSubmitRequest) -> OtcFundHold
 
         holding_shares = None
         cost_nav = None
-        if nav is not None and nav > 0:
+
+        # Optional overrides (e.g. parsed from Alipay detail page):
+        # When provided, prefer them to make cost/share consistent with the broker app.
+        if request.holding_shares_override is not None:
+            try:
+                holding_shares = float(request.holding_shares_override)
+            except Exception:
+                holding_shares = None
+        if request.cost_nav_override is not None:
+            try:
+                cost_nav = float(request.cost_nav_override)
+            except Exception:
+                cost_nav = None
+
+        if holding_shares is not None and cost_nav is not None and holding_shares > 0 and cost_nav > 0:
+            holding_cost = float(holding_shares) * float(cost_nav)
+            holding_profit_loss = current_amount - holding_cost
+            holding_return_rate = (holding_profit_loss / holding_cost) * 100.0 if holding_cost != 0 else 0.0
+        elif nav is not None and nav > 0:
             holding_shares = current_amount / float(nav)
             cost_nav = (holding_cost / holding_shares) if holding_shares != 0 else 0.0
 
